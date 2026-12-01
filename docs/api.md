@@ -490,6 +490,7 @@ iCal の URL を登録する。一度読んでみて、iCal として読めた�
 | `showMonth` | 月表示 | `true` |
 | `showToday` | 今日の予定 | `true` |
 | `showTomorrow` | 明日の予定 | `true` |
+| `showUpcoming` | これからの予定（あさって以降に始まるもの） | `true` |
 | `weekStart` | `"sunday"`、`"monday"` | `"sunday"` |
 | `refreshMinutes` | `15`、`30`、`60` | `30` |
 
