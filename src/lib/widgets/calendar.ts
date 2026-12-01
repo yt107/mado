@@ -45,6 +45,7 @@ export const calendarSettingsSchema = z.object({
   showMonth: z.boolean().default(true),
   showToday: z.boolean().default(true),
   showTomorrow: z.boolean().default(true),
+  showUpcoming: z.boolean().default(true),
   weekStart: z.enum(["sunday", "monday"]).default("sunday"),
   refreshMinutes: refreshMinutesSchema(30),
 });
@@ -248,17 +249,22 @@ export function weekdayLabels(weekStart: CalendarSettings["weekStart"]) {
   return weekStart === "monday" ? [...labels.slice(1), labels[0]!] : labels;
 }
 
-// 予定を取り出す期間：今月の月表示のマス全部と、明日
+// 「これからの予定」のために、少なくとも先まで読む日数。
+// 月の終わりの日でも、期間が CALENDAR_RANGE_MAX_DAYS を超えない長さ（月の初めからの分が最大で37日ある）
+const UPCOMING_DAYS = 14;
+
+// 予定を取り出す期間：今月の月表示のマス全部と、2週間先まで
 export function calendarRange(
   now: Date,
   weekStart: CalendarSettings["weekStart"],
 ) {
+  const today = localDateString(now);
   const cells = monthGrid(now.getFullYear(), now.getMonth(), weekStart);
-  const tomorrow = shiftDate(localDateString(now), 1);
-  const last = cells.at(-1)?.date ?? tomorrow;
+  const upcoming = shiftDate(today, UPCOMING_DAYS);
+  const last = cells.at(-1)?.date ?? upcoming;
   return {
-    from: cells[0]?.date ?? localDateString(now),
-    to: last > tomorrow ? last : tomorrow,
+    from: cells[0]?.date ?? today,
+    to: last > upcoming ? last : upcoming,
   };
 }
 
@@ -288,6 +294,31 @@ export function eventsOn(events: CalendarEvent[], date: string) {
     });
 }
 
+// 予定と、それを出す日（端末の日付）
+export type ListedEvent = { event: CalendarEvent; date: string };
+
+// 予定が始まる日（端末の日付）
+function startDateOf(event: CalendarEvent) {
+  return event.allDay ? event.start : localDateString(new Date(event.start));
+}
+
+// 「これからの予定」：あさって以降に始まる予定を、早い順に並べる。
+// 今日や明日から続いている予定は、今日・明日のほうに出るので入れない
+export function upcomingEvents(
+  events: CalendarEvent[],
+  today: string,
+): ListedEvent[] {
+  const from = shiftDate(today, 2);
+  return events
+    .map((event) => ({ event, date: startDateOf(event) }))
+    .filter(({ date }) => date >= from)
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
+      return a.event.start.localeCompare(b.event.start);
+    });
+}
+
 const pad = (value: number) => String(value).padStart(2, "0");
 
 function timeLabel(date: Date) {
@@ -312,13 +343,29 @@ export function eventTimeLabel(event: CalendarEvent, date: string) {
   return "終日";
 }
 
+// 狭いところで使う、短い時刻（始まりだけの「10:00」「終日」。前の日から続く予定は「– 11:00」）
+export function eventShortTimeLabel(event: CalendarEvent, date: string) {
+  const label = eventTimeLabel(event, date);
+  return label.startsWith("–") ? label : (label.split(" –")[0] ?? label);
+}
+
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+function dateParts(date: string) {
+  const [y = 0, m = 1, d = 1] = date.split("-").map(Number);
+  return { m, d, weekday: WEEKDAYS[new Date(y, m - 1, d).getDay()] };
+}
 
 // 「11月6日(金)」
 export function dayLabel(date: string) {
-  const [y = 0, m = 1, d = 1] = date.split("-").map(Number);
-  const weekday = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+  const { m, d, weekday } = dateParts(date);
   return `${m}月${d}日(${weekday})`;
+}
+
+// 狭いところで使う「11/6(金)」
+export function shortDayLabel(date: string) {
+  const { m, d, weekday } = dateParts(date);
+  return `${m}/${d}(${weekday})`;
 }
 
 export function tomorrowOf(date: string) {

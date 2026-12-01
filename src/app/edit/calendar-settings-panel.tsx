@@ -197,6 +197,16 @@ export function CalendarSettingsPanel({
           checked={s.showTomorrow}
           onChange={(showTomorrow) => onSettingsChange({ ...s, showTomorrow })}
         />
+        <Switch
+          label="これからの予定"
+          checked={s.showUpcoming}
+          onChange={(showUpcoming) => onSettingsChange({ ...s, showUpcoming })}
+        />
+        <p className="flex gap-1.5 text-xs leading-relaxed text-ink-3">
+          <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          1×1
+          では、今日の予定だけを出します。今日の予定を切ると、月表示になります。
+        </p>
       </section>
 
       <Segmented

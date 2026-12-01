@@ -1,11 +1,13 @@
 "use client";
 
 import { CalendarDays } from "lucide-react";
+import type { CSSProperties } from "react";
 
 import { api } from "@/lib/api-client";
 import { sampleCalendar } from "@/lib/board/sample-remote";
 import type { BoardWidget } from "@/lib/board/schema";
 import { cx } from "@/lib/cx";
+import { useBoxSize } from "@/lib/hooks/use-box-size";
 import { useNow } from "@/lib/hooks/use-now";
 import { useRemoteData, type RemoteData } from "@/lib/hooks/use-remote-data";
 import {
@@ -13,17 +15,29 @@ import {
   calendarRange,
   dayLabel,
   eventsOfSubscriptions,
+  eventShortTimeLabel,
   eventsOn,
   eventTimeLabel,
   googleCalendarOpenUrl,
   monthGrid,
   readCalendarSettings,
+  shortDayLabel,
   tomorrowOf,
+  upcomingEvents,
   weekdayLabels,
   type CalendarEvent,
   type CalendarEventsResponse,
   type CalendarSettings,
+  type ListedEvent,
 } from "@/lib/widgets/calendar";
+import {
+  calendarParts,
+  COLUMN_GAP,
+  fitSections,
+  pickListSizes,
+  splitColumns,
+  type ListSizes,
+} from "@/lib/widgets/calendar-layout";
 import { localDateString } from "@/lib/widgets/countdown";
 
 import { RemoteStatus } from "./remote-status";
@@ -31,7 +45,7 @@ import { useSampleMode } from "./sample-mode";
 
 type Size = { w: number; h: number };
 
-// カレンダー（画面設計「ウィジェット一覧」のカレンダー）。月表示と、今日・明日の予定。
+// カレンダー（画面設計「ウィジェット一覧」のカレンダー）。月表示と、今日・明日・これからの予定。
 // 予定は、サーバーが iCal を読んで返す（/api/widgets/:widgetId/calendar-events）
 export function CalendarWidget({
   widget,
@@ -152,6 +166,20 @@ type ViewProps = {
   openUrl?: string | null;
 };
 
+// 予定の一覧の1つ（今日、明日、これから）
+type Section = {
+  kind: "day" | "upcoming";
+  title: string;
+  // 見出しに出す日付。「これから」にはない
+  date: string | null;
+  events: ListedEvent[];
+};
+
+// 大きさごとの並べ方（calendar-layout.ts）
+// - 1×1：今日の予定
+// - 横長（高さが1マス）：左に月表示、右に今日・明日の予定
+// - 横も縦も2マス以上：左に縦いっぱいの月表示、右に今日・明日・これからの予定
+// - 縦長（幅が1マス）：上に月表示、下に今日・明日・これからの予定
 export function CalendarView({
   settings,
   data,
@@ -161,44 +189,49 @@ export function CalendarView({
   empty,
   openUrl,
 }: ViewProps) {
+  // 月表示が入るかどうかは、実際の高さで決める。「更新に失敗」の行が出ても月表示が消えないように、全体の高さを使う
+  const [ref, box] = useBoxSize<HTMLDivElement>();
   const today = localDateString(now);
   const tomorrow = tomorrowOf(today);
   const colors = new Map(
     data.subscriptions.map((s) => [s.id, CALENDAR_COLORS[s.color]]),
   );
-  // 1×1 は今日の予定だけ。横に広ければ、月表示と予定を左右に並べる
-  const showMonth = settings.showMonth && size.h >= 2;
-  const side = showMonth && size.w >= 2;
-  const days = [
-    settings.showToday && { label: "今日", date: today },
-    settings.showTomorrow && size.h >= 2 && { label: "明日", date: tomorrow },
-  ].filter((day): day is { label: string; date: string } => !!day);
+  const short = size.h === 1;
+  const parts = calendarParts(size, settings, box?.height ?? Infinity);
+  const side = parts.month && size.w >= 2;
 
-  const lists = (
-    <div className="flex min-h-0 flex-1 flex-col gap-[1em] overflow-hidden">
-      {empty ? (
-        <p className="text-[0.9em] leading-relaxed text-ink-3">{empty}</p>
-      ) : state?.loading ? (
-        <p className="text-[0.9em] text-ink-3">読み込み中…</p>
-      ) : (
-        days.map(({ label, date }) => (
-          <DayEvents
-            key={date}
-            label={label}
-            date={date}
-            events={eventsOn(data.events, date)}
-            colors={colors}
-          />
-        ))
-      )}
-    </div>
-  );
+  const day = (title: string, date: string): Section => ({
+    kind: "day",
+    title,
+    date,
+    events: eventsOn(data.events, date).map((event) => ({ event, date })),
+  });
+  const days = [
+    ...(parts.today ? [day("今日", today)] : []),
+    ...(parts.tomorrow ? [day("明日", tomorrow)] : []),
+  ];
+  const upcoming: Section = {
+    kind: "upcoming",
+    title: "これから",
+    date: null,
+    events: parts.upcoming ? upcomingEvents(data.events, today) : [],
+  };
+  // 「これから」は、予定がなければ出さない（今日・明日を切っているときは、ないことが分かるように出す）
+  const sections =
+    upcoming.events.length > 0 || (parts.upcoming && days.length === 0)
+      ? [...days, upcoming]
+      : days;
+  const hasLists = parts.today || parts.tomorrow || parts.upcoming;
+  const message = empty ?? (state?.loading ? "読み込み中…" : null);
+  // 1行の高さでは、名前の行をやめて、最初の見出しにアイコンを付ける
+  const iconInList = !parts.month && short && sections.length > 0 && !message;
+  const title = !parts.month && !iconInList;
 
   return (
-    <div className="relative flex h-full flex-col">
-      {(!showMonth || state?.error) && (
+    <div ref={ref} className="relative flex h-full flex-col">
+      {(title || (state?.error && state.updatedAt)) && (
         <div className="mb-[0.8em] flex items-center justify-between gap-[0.5em]">
-          {!showMonth ? (
+          {title ? (
             <p className="flex items-center gap-[0.4em] font-bold">
               <CalendarDays aria-hidden className="size-[1.05em]" />
               カレンダー
@@ -219,19 +252,45 @@ export function CalendarView({
           "flex min-h-0 flex-1",
           side ? "flex-row gap-[1.4em]" : "flex-col",
         )}
+        // 測り終わるまでは隠す（月表示が一瞬だけ出て消えないように）
+        style={{ visibility: box ? undefined : "hidden" }}
       >
-        {showMonth && (
+        {parts.month && (
           <MonthView
             now={now}
             settings={settings}
             events={data.events}
-            className={side ? "w-1/2 shrink-0" : undefined}
+            colors={colors}
+            // 横に並べるときと、月表示だけのときは、高さいっぱいに広げる
+            fill={side || !hasLists}
+            roomy={!short}
+            className={
+              !side || !hasLists
+                ? undefined
+                : short
+                  ? "w-[min(48%,115cqh)] shrink-0"
+                  : size.w === 2
+                    ? "w-1/2 shrink-0"
+                    : "w-[45%] shrink-0"
+            }
           />
         )}
-        {showMonth && !side && days.length > 0 && (
+        {parts.month && !side && hasLists && (
           <hr className="my-[1em] border-line" />
         )}
-        {lists}
+        {hasLists &&
+          (message ? (
+            <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">
+              {message}
+            </p>
+          ) : (
+            <EventLists
+              sections={sections}
+              colors={colors}
+              short={short}
+              icon={iconInList}
+            />
+          ))}
       </div>
       {openUrl && (
         // ウィジェットのどこを押しても開くよう、余白（28px × 拡大率）の分も広げて、カード全体を覆う
@@ -250,15 +309,26 @@ export function CalendarView({
   );
 }
 
+// 1日に出す点の数（予定のあるカレンダーの色。多い日は、ここまで）
+const MAX_DOTS = 3;
+
+// 月表示。fill なら、置かれた場所の高さいっぱいに広げ、文字もマスの大きさに合わせる
 function MonthView({
   now,
   settings,
   events,
+  colors,
+  fill,
+  roomy,
   className,
 }: {
   now: Date;
   settings: CalendarSettings;
   events: CalendarEvent[];
+  colors: Map<string, string>;
+  fill: boolean;
+  // 縦に余裕があれば、月の名前の下を空ける
+  roomy: boolean;
   className?: string;
 }) {
   const today = localDateString(now);
@@ -267,124 +337,307 @@ function MonthView({
     now.getMonth(),
     settings.weekStart,
   );
-  const busy = new Set(
-    cells
-      .filter((cell) => eventsOn(events, cell.date).length > 0)
-      .map((cell) => cell.date),
-  );
+  const weeks = cells.length / 7;
+  const dotsOn = (date: string) =>
+    [
+      ...new Set(eventsOn(events, date).map((event) => colorOf(colors, event))),
+    ].slice(0, MAX_DOTS);
   return (
-    <div className={className}>
-      <p className="flex items-baseline gap-[0.5em]">
-        <span className="text-[1.5em] font-bold">{now.getMonth() + 1}月</span>
+    <div
+      className={cx(
+        "flex flex-col",
+        fill && "min-h-0 min-w-0",
+        fill && !className && "flex-1",
+        className,
+      )}
+    >
+      <p
+        className={cx(
+          "flex items-baseline gap-[0.5em] leading-tight",
+          roomy ? "mb-[0.8em]" : "mb-[0.4em]",
+        )}
+      >
+        <span
+          className={cx(
+            "font-bold",
+            fill ? "text-[min(1.5em,11cqh)]" : "text-[1.5em]",
+          )}
+        >
+          {now.getMonth() + 1}月
+        </span>
         <span className="text-ink-3">{now.getFullYear()}</span>
       </p>
-      <div
-        role="grid"
-        aria-label={`${now.getFullYear()}年${now.getMonth() + 1}月`}
-        className="mt-[0.8em] grid grid-cols-7 gap-y-[0.15em] text-center"
-      >
-        {weekdayLabels(settings.weekStart).map((label) => (
-          <span
-            key={label}
-            role="columnheader"
-            className={cx(
-              "pb-[0.3em] text-[0.75em]",
-              label === "日"
-                ? "text-[#e5534b] dark:text-[#f07a73]"
-                : label === "土"
-                  ? "text-[#4c7fe0] dark:text-[#6ea0ff]"
-                  : "text-ink-3",
-            )}
-          >
-            {label}
-          </span>
-        ))}
-        {cells.map((cell) => {
-          const isToday = cell.date === today;
-          return (
+      {/* マスの大きさ（--cell）を、この枠の幅と高さから決める */}
+      <div className={cx(fill && "min-h-0 flex-1 [container-type:size]")}>
+        <div
+          role="grid"
+          aria-label={`${now.getFullYear()}年${now.getMonth() + 1}月`}
+          className={cx(
+            "grid grid-cols-7 text-center",
+            fill
+              ? "max-h-[calc((100cqw/7)*1.7*var(--weeks)+2em)] h-full text-[clamp(0.8em,calc(var(--cell)*0.5),1.4em)]"
+              : "gap-y-[0.2em] text-[0.9em]",
+          )}
+          style={
+            {
+              "--weeks": weeks,
+              "--cell": fill
+                ? `min(100cqw / 7, 100cqh / ${weeks + 0.9})`
+                : "1.85em",
+              gridTemplateRows: fill
+                ? `auto repeat(${weeks}, minmax(0, 1fr))`
+                : undefined,
+            } as CSSProperties
+          }
+        >
+          {weekdayLabels(settings.weekStart).map((label) => (
             <span
-              key={cell.date}
-              role="gridcell"
-              aria-current={isToday ? "date" : undefined}
-              className="flex flex-col items-center"
+              key={label}
+              role="columnheader"
+              className={cx(
+                "pb-[0.3em] text-[0.8em] leading-none",
+                label === "日"
+                  ? "text-[#e5534b] dark:text-[#f07a73]"
+                  : label === "土"
+                    ? "text-[#4c7fe0] dark:text-[#6ea0ff]"
+                    : "text-ink-3",
+              )}
             >
-              <span
-                className={cx(
-                  "grid size-[1.85em] place-items-center rounded-full text-[0.9em]",
-                  isToday
-                    ? "bg-accent font-bold text-on-accent"
-                    : !cell.inMonth
-                      ? "text-ink-3/50"
-                      : cell.weekday === 0
-                        ? "text-[#e5534b] dark:text-[#f07a73]"
-                        : cell.weekday === 6
-                          ? "text-[#4c7fe0] dark:text-[#6ea0ff]"
-                          : "",
-                )}
-              >
-                {cell.day}
-              </span>
-              <span
-                aria-hidden
-                className={cx(
-                  "size-[0.28em] rounded-full",
-                  busy.has(cell.date) && !isToday
-                    ? "bg-ink-3"
-                    : "bg-transparent",
-                )}
-              />
+              {label}
             </span>
-          );
-        })}
+          ))}
+          {cells.map((cell) => {
+            const isToday = cell.date === today;
+            return (
+              <span
+                key={cell.date}
+                role="gridcell"
+                aria-current={isToday ? "date" : undefined}
+                className="grid place-items-center"
+              >
+                <span
+                  className={cx(
+                    "relative grid size-[min(1.85em,var(--cell))] place-items-center rounded-full leading-none",
+                    isToday
+                      ? "bg-accent font-bold text-on-accent"
+                      : !cell.inMonth
+                        ? "text-ink-3/50"
+                        : cell.weekday === 0
+                          ? "text-[#e5534b] dark:text-[#f07a73]"
+                          : cell.weekday === 6
+                            ? "text-[#4c7fe0] dark:text-[#6ea0ff]"
+                            : "",
+                  )}
+                >
+                  {cell.day}
+                  {/* 今日は、色の丸があるので点を出さない */}
+                  {!isToday && (
+                    <span
+                      aria-hidden
+                      className={cx(
+                        "absolute inset-x-0 bottom-[5%] flex justify-center gap-[0.12em]",
+                        !cell.inMonth && "opacity-50",
+                      )}
+                    >
+                      {dotsOn(cell.date).map((color) => (
+                        <span
+                          key={color}
+                          className="size-[0.24em] rounded-full"
+                          style={{ backgroundColor: color }}
+                        />
+                      ))}
+                    </span>
+                  )}
+                </span>
+              </span>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
 }
 
-function DayEvents({
-  label,
-  date,
-  events,
+function colorOf(colors: Map<string, string>, event: CalendarEvent) {
+  return colors.get(event.subscriptionId) ?? "#8a8e97";
+}
+
+// 予定の一覧。置かれた場所に入る件数だけを出し、入りきらない分は「ほか○件」にする
+function EventLists({
+  sections,
   colors,
+  short,
+  icon,
 }: {
-  label: string;
-  date: string;
-  events: CalendarEvent[];
+  sections: Section[];
   colors: Map<string, string>;
+  // 高さが1マス
+  short: boolean;
+  // 最初の見出しにアイコンを付ける
+  icon: boolean;
 }) {
+  const [ref, box] = useBoxSize<HTMLDivElement>();
+  const width = box?.width ?? 0;
+  const height = box?.height ?? Infinity;
+  const columns = splitColumns(sections, width, short);
+  const inputs = columns.map((column) =>
+    column.map(({ kind, events }) => ({ kind, count: events.length })),
+  );
+  const sizes = pickListSizes(height, inputs);
+  const columnWidth =
+    (width - COLUMN_GAP * (columns.length - 1)) / columns.length;
   return (
-    <section>
-      <h3 className="flex items-baseline justify-between gap-[0.5em] font-bold">
-        <span className="truncate">
-          {label}・{dayLabel(date)}
+    <div
+      ref={ref}
+      className="grid min-h-0 min-w-0 flex-1 overflow-hidden"
+      style={{
+        gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+        gridTemplateRows: "minmax(0, 1fr)",
+        columnGap: em(COLUMN_GAP),
+      }}
+    >
+      {columns.map((column, i) => {
+        const visible = fitSections(height, inputs[i] ?? [], sizes);
+        return (
+          <div
+            key={column[0]?.title}
+            className="flex min-w-0 flex-col"
+            style={{ gap: em(sizes.sectionGap) }}
+          >
+            {column.map((section, j) => {
+              const count = visible[j];
+              const withIcon = icon && i === 0 && j === 0;
+              return count === null || count === undefined ? null : (
+                <EventSection
+                  key={section.title}
+                  section={section}
+                  visible={count}
+                  colors={colors}
+                  sizes={sizes}
+                  icon={withIcon}
+                  width={columnWidth - (withIcon ? 1.5 : 0)}
+                />
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const em = (value: number) => `${value}em`;
+
+// 見出しに、日付を長い形（12月31日(木)）で出せる幅と、件数を出せる幅
+const LONG_LABEL_WIDTH = 12;
+const COUNT_WIDTH = 9.5;
+
+function EventSection({
+  section,
+  visible,
+  colors,
+  sizes,
+  icon,
+  width,
+}: {
+  section: Section;
+  visible: number;
+  colors: Map<string, string>;
+  sizes: ListSizes;
+  icon: boolean;
+  // 見出しに使える幅（em）
+  width: number;
+}) {
+  const { kind, title, date, events } = section;
+  const hidden = events.length - visible;
+  const label =
+    date && (width < LONG_LABEL_WIDTH ? shortDayLabel(date) : dayLabel(date));
+  return (
+    <section className="shrink-0">
+      <h3
+        className="flex items-center justify-between gap-[0.5em] leading-[1.5] font-bold"
+        style={{ height: em(sizes.header), marginBottom: em(sizes.headerGap) }}
+      >
+        <span className="flex min-w-0 items-center gap-[0.4em]">
+          {icon && (
+            <CalendarDays aria-hidden className="size-[1.05em] shrink-0" />
+          )}
+          <span className="truncate">
+            {label ? `${title}・${label}` : title}
+          </span>
         </span>
-        <span className="shrink-0 text-[0.85em] font-normal text-ink-3">
-          {events.length}件
-        </span>
+        {kind === "day" && width >= COUNT_WIDTH && (
+          <span className="shrink-0 text-[0.85em] font-normal text-ink-3">
+            {events.length}件
+          </span>
+        )}
       </h3>
       {events.length === 0 ? (
-        <p className="mt-[0.5em] text-[0.85em] text-ink-3">予定はありません</p>
+        <p
+          className="truncate text-[0.85em] text-ink-3"
+          style={{ height: em(sizes.empty / 0.85) }}
+        >
+          予定はありません
+        </p>
       ) : (
-        <ul className="mt-[0.6em] flex flex-col gap-[0.7em]">
-          {events.map((event) => (
-            <li key={event.id} className="flex gap-[0.6em]">
-              <span
-                aria-hidden
-                className="w-[0.22em] shrink-0 rounded-full"
-                style={{
-                  backgroundColor:
-                    colors.get(event.subscriptionId) ?? "#8a8e97",
-                }}
-              />
-              <span className="min-w-0">
-                <span className="block truncate">{event.title}</span>
-                <span className="block text-[0.8em] text-ink-3">
-                  {eventTimeLabel(event, date)}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul
+            className={cx(
+              "grid gap-x-[0.6em]",
+              // 1行のときは、時刻（日付）の幅を、一覧の中でそろえる
+              sizes.singleLine
+                ? "grid-cols-[auto_auto_minmax(0,1fr)]"
+                : "grid-cols-[auto_minmax(0,1fr)]",
+            )}
+            style={{ rowGap: em(sizes.rowGap) }}
+          >
+            {events.slice(0, visible).map(({ event, date: on }) => (
+              <li
+                key={event.id}
+                className="col-span-full grid grid-cols-subgrid leading-[1.5]"
+                style={{ height: em(sizes.row) }}
+              >
+                <span
+                  aria-hidden
+                  className={cx(
+                    "w-[0.22em] rounded-full",
+                    sizes.singleLine && "my-[0.2em]",
+                  )}
+                  style={{ backgroundColor: colorOf(colors, event) }}
+                />
+                {sizes.singleLine ? (
+                  <>
+                    <span className="text-ink-3 tabular-nums">
+                      {kind === "day"
+                        ? eventShortTimeLabel(event, on)
+                        : shortDayLabel(on)}
+                    </span>
+                    <span className="truncate">{event.title}</span>
+                  </>
+                ) : (
+                  <span className="min-w-0">
+                    <span className="block truncate">{event.title}</span>
+                    <span className="block truncate text-[0.8em] text-ink-3">
+                      {kind === "upcoming" && `${dayLabel(on)} `}
+                      {eventTimeLabel(event, on)}
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {kind === "day" && hidden > 0 && (
+            <p
+              className="text-[0.8em] leading-[1.5] text-ink-3"
+              style={{
+                height: em(sizes.more / 0.8),
+                marginTop: em(sizes.rowGap / 0.8),
+              }}
+            >
+              ほか{hidden}件
+            </p>
+          )}
+        </>
       )}
     </section>
   );

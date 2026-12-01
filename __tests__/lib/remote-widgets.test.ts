@@ -3,12 +3,15 @@ import { describe, expect, test } from "vitest";
 import {
   calendarEventsQuerySchema,
   calendarRange,
+  eventShortTimeLabel,
   eventsOfSubscriptions,
   eventsOn,
   eventTimeLabel,
   googleCalendarOpenUrl,
   monthGrid,
   readGoogleCalendar,
+  shortDayLabel,
+  upcomingEvents,
   weekdayLabels,
   type CalendarEvent,
 } from "@/lib/widgets/calendar";
@@ -187,11 +190,63 @@ describe("カレンダー", () => {
     expect(weekdayLabels("monday")[0]).toBe("月");
   });
 
-  test("取り出す期間は、月表示のマスと明日まで", () => {
+  test("取り出す期間は、月表示のマスと、2週間先まで", () => {
     expect(calendarRange(local(2026, 11, 19, 10), "sunday")).toEqual({
       from: "2026-11-01",
       to: "2026-12-05",
     });
+    // 月の終わりは、月表示のマスより先まで読む
+    expect(calendarRange(local(2026, 12, 31, 10), "sunday")).toEqual({
+      from: "2026-11-29",
+      to: "2027-01-14",
+    });
+  });
+
+  test("取り出す期間は、どの日でも、一度に取り出せる長さに収まる", () => {
+    for (let i = 0; i < 366 * 2; i++) {
+      for (const weekStart of ["sunday", "monday"] as const) {
+        const range = calendarRange(local(2027, 1, 1 + i, 10), weekStart);
+        expect(calendarEventsQuerySchema.safeParse(range).success).toBe(true);
+      }
+    }
+  });
+
+  test("これからの予定は、あさって以降に始まるものを、早い順に並べる", () => {
+    const event = (
+      id: string,
+      start: string,
+      end: string,
+      allDay = true,
+    ): CalendarEvent => ({
+      id,
+      subscriptionId: "s",
+      title: id,
+      start,
+      end,
+      allDay,
+    });
+    const timed = (id: string, day: number, hour: number) =>
+      event(
+        id,
+        local(2026, 11, day, hour).toISOString(),
+        local(2026, 11, day, hour + 1).toISOString(),
+        false,
+      );
+    const events = [
+      timed("e", 12, 9),
+      timed("d", 8, 15),
+      event("c", "2026-11-08", "2026-11-09"),
+      timed("b", 8, 0),
+      timed("明日", 7, 23),
+      // 今日から続いている予定は、今日・明日のほうに出る
+      event("続き", "2026-11-06", "2026-11-10"),
+    ];
+    expect(upcomingEvents(events, "2026-11-06")).toMatchObject([
+      { event: { id: "c" }, date: "2026-11-08" },
+      { event: { id: "b" }, date: "2026-11-08" },
+      { event: { id: "d" }, date: "2026-11-08" },
+      { event: { id: "e" }, date: "2026-11-12" },
+    ]);
   });
 
   test("その日にかかる予定（終日を先に）と、時刻の表し方", () => {
@@ -231,6 +286,11 @@ describe("カレンダー", () => {
     expect(eventTimeLabel(events[1]!, "2026-11-06")).toBe("終日");
     expect(eventTimeLabel(events[2]!, "2026-11-06")).toBe("23:00 –");
     expect(eventTimeLabel(events[2]!, "2026-11-07")).toBe("– 06:00");
+    expect(shortDayLabel("2026-11-06")).toBe("11/6(金)");
+    expect(eventShortTimeLabel(events[0]!, "2026-11-06")).toBe("10:00");
+    expect(eventShortTimeLabel(events[1]!, "2026-11-06")).toBe("終日");
+    expect(eventShortTimeLabel(events[2]!, "2026-11-06")).toBe("23:00");
+    expect(eventShortTimeLabel(events[2]!, "2026-11-07")).toBe("– 06:00");
   });
 
   test("期間の入力の確認", () => {
