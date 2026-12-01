@@ -1,12 +1,14 @@
 "use client";
 
-import { Check, ListTodo } from "lucide-react";
+import { Check, CloudOff, ListTodo } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { api } from "@/lib/api-client";
 import type { BoardWidget } from "@/lib/board/schema";
 import { cx } from "@/lib/cx";
+import { useSafeRefresh } from "@/lib/hooks/use-safe-refresh";
+import { useSaveQueue } from "@/lib/hooks/use-save-queue";
 import {
   readTodoSettings,
   visibleTodoItems,
@@ -24,8 +26,20 @@ type Override = { from: boolean; to: boolean };
 
 export function TodoWidget({ widget, interactive = false }: Props) {
   const router = useRouter();
+  const safeRefresh = useSafeRefresh();
   const settings = readTodoSettings(widget.settings);
   const [overrides, setOverrides] = useState<Record<string, Override>>({});
+  const saver = useSaveQueue({
+    onUnauthorized: useCallback(() => router.push("/login"), [router]),
+    // 保存を断られたら、元に戻す
+    loadServerState: useCallback(
+      async () => () => {
+        setOverrides({});
+        void safeRefresh();
+      },
+      [safeRefresh],
+    ),
+  });
 
   const items: TodoItem[] = (widget.todoItems ?? []).map((item) => {
     const override = overrides[item.id];
@@ -36,29 +50,34 @@ export function TodoWidget({ widget, interactive = false }: Props) {
   const visible = visibleTodoItems(items, settings);
   const remaining = items.filter((item) => !item.isDone).length;
 
-  async function toggle(item: TodoItem) {
+  // 通信できないときも、チェックはそのままにして、つながったら保存する
+  function toggle(item: TodoItem) {
     const original = widget.todoItems?.find((i) => i.id === item.id);
     if (!original) return;
+    const isDone = !item.isDone;
     setOverrides((current) => ({
       ...current,
-      [item.id]: { from: original.isDone, to: !item.isDone },
+      [item.id]: { from: original.isDone, to: isDone },
     }));
-    const res = await api["todo-items"][":itemId"].$patch({
-      param: { itemId: item.id },
-      json: { isDone: !item.isDone },
-    });
-    if (res.ok) {
-      // ほかの端末にも同じ内容が出るよう、ボードを読み直す
-      router.refresh();
-    } else {
-      // 保存できなければ、元に戻す
-      setOverrides((current) => {
-        const next = { ...current };
-        delete next[item.id];
-        return next;
+    saver.run(async () => {
+      const res = await api["todo-items"][":itemId"].$patch({
+        param: { itemId: item.id },
+        json: { isDone },
       });
-    }
+      if (res.ok) {
+        // ほかの端末にも同じ内容が出るよう、ボードを読み直す
+        router.refresh();
+      }
+      return res;
+    }, item.id);
   }
+
+  const warning =
+    saver.status === "offline"
+      ? "未保存"
+      : saver.status === "failed"
+        ? "保存に失敗"
+        : null;
 
   return (
     <div className="flex h-full flex-col">
@@ -67,7 +86,17 @@ export function TodoWidget({ widget, interactive = false }: Props) {
           <ListTodo aria-hidden className="size-[1.05em]" />
           ToDo
         </p>
-        <p className="text-[0.85em] text-ink-3">残り{remaining}件</p>
+        {warning ? (
+          <p
+            role="status"
+            className="flex shrink-0 items-center gap-[0.3em] rounded-[0.4em] bg-accent/15 px-[0.5em] py-[0.15em] text-[0.8em] text-accent-ink"
+          >
+            <CloudOff aria-hidden className="size-[1em]" />
+            {warning}
+          </p>
+        ) : (
+          <p className="text-[0.85em] text-ink-3">残り{remaining}件</p>
+        )}
       </div>
 
       {items.length === 0 ? (
@@ -84,7 +113,7 @@ export function TodoWidget({ widget, interactive = false }: Props) {
                   <input
                     type="checkbox"
                     checked={item.isDone}
-                    onChange={() => void toggle(item)}
+                    onChange={() => toggle(item)}
                     className="peer sr-only"
                   />
                   <CheckMark done={item.isDone} />

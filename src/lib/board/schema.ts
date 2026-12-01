@@ -90,7 +90,11 @@ export const widgetSchema = z.object({
 });
 
 // ToDo の項目を足す・変える（docs/api.md の区切り4）
-export const createTodoItemSchema = z.object({ title: todoTitleSchema });
+export const createTodoItemSchema = z.object({
+  // 画面で決めた ID。通信が切れて同じものを送り直しても、項目が2つできないようにする
+  id: z.uuid("項目の ID が正しくありません").optional(),
+  title: todoTitleSchema,
+});
 
 export const updateTodoItemSchema = z
   .object({

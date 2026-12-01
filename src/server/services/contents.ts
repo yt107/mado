@@ -1,7 +1,11 @@
 import { and, asc, count, eq, max, sql } from "drizzle-orm";
 import type * as z from "zod";
 
-import type { MemoContent, updateTodoItemSchema } from "@/lib/board/schema";
+import type {
+  createTodoItemSchema,
+  MemoContent,
+  updateTodoItemSchema,
+} from "@/lib/board/schema";
 import { TODO_ITEMS_MAX, type TodoItem } from "@/lib/widgets/todo";
 
 import { db } from "../db";
@@ -25,16 +29,29 @@ const todoColumns = {
   sortOrder: todoItems.sortOrder,
 };
 
-// ToDo の項目を、いちばん下に足す
+// ToDo の項目を、いちばん下に足す。同じ ID の項目がもうあれば（送り直されたとき）、足さずにそれを返す
 export async function addTodoItem(
   userId: string,
   widgetId: string,
-  title: string,
+  { id, title }: z.infer<typeof createTodoItemSchema>,
 ): Promise<Result<TodoItem>> {
   return db.transaction(async (tx) => {
     const widget = await lockOwnedWidget(tx, userId, widgetId);
     if (!widget) return fail({ code: "not_found" });
     if (widget.type !== "todo") return wrongType("todo");
+
+    if (id !== undefined) {
+      const [existing] = await tx
+        .select({ ...todoColumns, widgetId: todoItems.widgetId })
+        .from(todoItems)
+        .where(eq(todoItems.id, id));
+      if (existing) {
+        const { widgetId: owner, ...item } = existing;
+        return owner === widgetId
+          ? ok(item)
+          : fail({ code: "duplicate", message: "この ID は使えません" });
+      }
+    }
 
     const [stats] = await tx
       .select({ total: count(), last: max(todoItems.sortOrder) })
@@ -48,7 +65,7 @@ export async function addTodoItem(
     }
     const [created] = await tx
       .insert(todoItems)
-      .values({ widgetId, title, sortOrder: (stats?.last ?? -1) + 1 })
+      .values({ id, widgetId, title, sortOrder: (stats?.last ?? -1) + 1 })
       .returning(todoColumns);
     if (!created) throw new Error("項目を作れませんでした");
     return ok(created);

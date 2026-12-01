@@ -2,7 +2,6 @@
 
 import { Maximize, Minimize, Monitor, Pencil } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -21,6 +20,7 @@ import {
 } from "@/lib/board/display-targets";
 import type { BoardDetail } from "@/lib/board/schema";
 import { cx } from "@/lib/cx";
+import { useSafeRefresh } from "@/lib/hooks/use-safe-refresh";
 import { useSessionKeepAlive } from "@/lib/hooks/use-session-keep-alive";
 
 // 操作バーを隠すまでの時間と、ボードを読み直す間隔
@@ -80,7 +80,6 @@ function subscribeFullscreen(callback: () => void) {
 
 // 表示モード。編集用のボタンを隠し、ウィジェットだけを画面いっぱいに出す
 export function DisplayMode({ board }: { board: BoardDetail }) {
-  const router = useRouter();
   // 開いているあいだは、ログインの期限を延ばす（表示用の端末がログアウトしないように）
   useSessionKeepAlive();
 
@@ -145,20 +144,24 @@ export function DisplayMode({ board }: { board: BoardDetail }) {
   }, [scheduleHide, showBar]);
 
   // ほかの端末で編集した内容が出るように、ときどきボードを読み直す。
-  // タブが見えるようになったときにも読み直す
+  // タブが見えるようになったときと、ネットワークにつながったときにも読み直す
+  const refresh = useSafeRefresh();
   useEffect(() => {
-    const timer = setInterval(() => router.refresh(), REFRESH_EVERY_MS);
+    const timer = setInterval(() => void refresh(), REFRESH_EVERY_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        router.refresh();
+        void refresh();
       }
     };
+    const onOnline = () => void refresh();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
     };
-  }, [router]);
+  }, [refresh]);
 
   function toggleFullscreen() {
     if (document.fullscreenElement) {
