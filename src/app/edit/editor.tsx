@@ -11,7 +11,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { WIDGET_ICONS } from "@/components/widgets/widget-icon";
 import { api } from "@/lib/api-client";
@@ -44,6 +50,7 @@ import {
   WIDGET_LABELS,
   type WidgetType,
 } from "@/lib/widgets/types";
+import { useSaveQueue } from "@/lib/hooks/use-save-queue";
 import { useSessionKeepAlive } from "@/lib/hooks/use-session-keep-alive";
 
 import { CalendarSettingsPanel } from "./calendar-settings-panel";
@@ -56,7 +63,7 @@ import { WeatherSettingsPanel } from "./weather-settings-panel";
 import { EditBoard, type BoardHandle, type DropPreview } from "./edit-board";
 import { EditorHeader } from "./editor-header";
 import { useDebouncedSaves } from "./use-debounced-saves";
-import { useSaveQueue } from "./use-save-queue";
+import { useUnsavedMemos } from "./use-unsaved-memos";
 import { WidgetPalette, type PaletteStatus } from "./widget-palette";
 
 type Props = {
@@ -97,7 +104,8 @@ function subscribeResize(callback: () => void) {
   return () => window.removeEventListener("resize", callback);
 }
 
-// 編集モード。操作するたびに、画面をすぐ変えてから保存する（失敗したらサーバーの状態に戻す）
+// 編集モード。操作するたびに、画面をすぐ変えてから保存する。
+// 通信できないときは、画面はそのままにして、つながったら送る。断られたら、サーバーの状態に戻す
 export function Editor({ board, user }: Props) {
   const router = useRouter();
   // 開いているあいだは、ログインの期限を延ばす（表示用の端末がログアウトしないように）
@@ -122,18 +130,43 @@ export function Editor({ board, user }: Props) {
   const paletteDragRef = useRef<PaletteDrag | null>(null);
   const boardRef = useRef<BoardHandle>(null);
 
-  const reload = useCallback(async () => {
+  // 文字を打っているあいだの保存は、打ち終わるまで少し待ってから送る
+  const saves = useDebouncedSaves();
+  const { flush } = saves;
+
+  const unsavedMemos = useUnsavedMemos();
+  const { applyTo: applyUnsavedMemos, hasAny: hasUnsavedMemos } = unsavedMemos;
+
+  const loadServerState = useCallback(async () => {
+    flush();
     const res = await api.boards[":boardId"].$get({
       param: { boardId: board.id },
     });
-    if (res.ok) {
-      setWidgets((await res.json()).widgets);
+    if (res.status >= 500) {
+      // 通信できないときと同じように、あとでもう一度読む
+      throw new Error("ボードを読み直せませんでした");
     }
-  }, [board.id]);
+    if (!res.ok) return () => {};
+    const { widgets: saved } = await res.json();
+    return () => setWidgets(applyUnsavedMemos(saved));
+  }, [board.id, flush, applyUnsavedMemos]);
   const saver = useSaveQueue({
     onUnauthorized: useCallback(() => router.push("/login"), [router]),
-    onFailed: reload,
+    loadServerState,
   });
+
+  // 保存していない変更があるあいだは、タブを閉じるときや再読み込みするときに、ブラウザに確かめてもらう
+  useEffect(() => {
+    if (saver.status === "saved") return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      // 断られた変更は、もう画面に残っていない（メモの本文は残す）
+      if (saver.status !== "failed" || hasUnsavedMemos()) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [saver.status, hasUnsavedMemos]);
 
   function announce(message: string) {
     setAnnouncement(message);
@@ -210,9 +243,6 @@ export function Editor({ board, user }: Props) {
     });
   }
 
-  // 文字を打っているあいだの保存は、打ち終わるまで少し待ってから送る
-  const saves = useDebouncedSaves();
-
   function updateSettings(
     widgetId: string,
     settings: Record<string, unknown>,
@@ -223,11 +253,13 @@ export function Editor({ board, user }: Props) {
     );
     const key = `settings:${widgetId}`;
     const send = () =>
-      saver.run(() =>
-        api.widgets[":widgetId"].$patch({
-          param: { widgetId },
-          json: { settings },
-        }),
+      saver.run(
+        () =>
+          api.widgets[":widgetId"].$patch({
+            param: { widgetId },
+            json: { settings },
+          }),
+        key,
       );
     if (debounce) {
       saves.schedule(key, send);
@@ -251,18 +283,24 @@ export function Editor({ board, user }: Props) {
   }
 
   function addTodo(widgetId: string, title: string) {
-    saver.run(async () => {
-      const res = await api.widgets[":widgetId"]["todo-items"].$post({
+    // ID を端末で決めて、すぐ画面に出す。送り直しても、同じ項目が2つできない（docs/api.md）
+    const id = crypto.randomUUID();
+    setTodoItems(widgetId, (items) => [
+      ...items,
+      {
+        id,
+        title,
+        isDone: false,
+        sortOrder: Math.max(-1, ...items.map((item) => item.sortOrder)) + 1,
+      },
+    ]);
+    saver.run(() =>
+      api.widgets[":widgetId"]["todo-items"].$post({
         param: { widgetId },
-        json: { title },
-      });
-      if (res.ok) {
-        const item = await res.json();
-        setTodoItems(widgetId, (items) => [...items, item]);
-        announce(`「${item.title}」を追加しました`);
-      }
-      return res;
-    });
+        json: { id, title },
+      }),
+    );
+    announce(`「${title}」を追加しました`);
   }
 
   function updateTodo(
@@ -314,13 +352,17 @@ export function Editor({ board, user }: Props) {
           : w,
       ),
     );
-    saves.schedule(`memo:${widgetId}`, () =>
-      saver.run(() =>
-        api.widgets[":widgetId"].memo.$put({
+    unsavedMemos.keep(widgetId, body);
+    const key = `memo:${widgetId}`;
+    saves.schedule(key, () =>
+      saver.run(async () => {
+        const res = await api.widgets[":widgetId"].memo.$put({
           param: { widgetId },
           json: { body },
-        }),
-      ),
+        });
+        if (res.ok) unsavedMemos.markSaved(widgetId, body);
+        return res;
+      }, key),
     );
   }
 

@@ -120,6 +120,50 @@ describe("ToDo の項目", () => {
     },
   );
 
+  test("画面で決めた ID で足せて、同じものを送り直しても1件のまま", async () => {
+    const path = `/api/widgets/${byType.todo!.id}/todo-items`;
+    const body = { id: crypto.randomUUID(), title: "牛乳" };
+    const first = await send("POST", path, body);
+    expect(first.status).toBe(201);
+    expect(await first.json()).toMatchObject(body);
+
+    // 応答が届かず、画面がもう一度送ったとき
+    const second = await send("POST", path, body);
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ ...body, sortOrder: 0 });
+    expect(await db.select().from(todoItems)).toHaveLength(1);
+  });
+
+  test("ほかのウィジェットの項目の ID は使えず、その項目も返さない", async () => {
+    const item = await addItem("自分の項目");
+    const other = await loginAs(otherUserId);
+    const board = await (
+      await send("POST", "/api/boards", { templateId: "basic" }, other)
+    ).json();
+    const detail = await (
+      await send("GET", `/api/boards/${board.id}`, undefined, other)
+    ).json();
+    const todo = detail.widgets.find((w: Widget) => w.type === "todo");
+    const res = await send(
+      "POST",
+      `/api/widgets/${todo.id}/todo-items`,
+      { id: item.id, title: "ほかの人の項目" },
+      other,
+    );
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(await res.json())).not.toContain("自分の項目");
+    expect(await db.select().from(todoItems)).toHaveLength(1);
+  });
+
+  test("ID の形が正しくなければ 400", async () => {
+    const res = await send(
+      "POST",
+      `/api/widgets/${byType.todo!.id}/todo-items`,
+      { id: "1", title: "牛乳" },
+    );
+    expect(res.status).toBe(400);
+  });
+
   test("50件より多くは足せない", async () => {
     await db.insert(todoItems).values(
       Array.from({ length: 50 }, (_, i) => ({

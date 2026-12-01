@@ -101,7 +101,7 @@ const widgets = new Hono()
       const result = await addTodoItem(
         c.var.user.id,
         c.req.valid("param").widgetId,
-        c.req.valid("json").title,
+        c.req.valid("json"),
       );
       return result.ok
         ? c.json(result.value, 201)

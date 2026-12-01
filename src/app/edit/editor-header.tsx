@@ -5,8 +5,7 @@ import Link from "next/link";
 
 import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
-
-import type { SaveStatus } from "./use-save-queue";
+import type { SaveStatus } from "@/lib/hooks/use-save-queue";
 
 type Props = {
   boardName: string;
@@ -17,10 +16,12 @@ type Props = {
 const SAVE_LABELS: Record<SaveStatus, string> = {
   saving: "保存中…",
   saved: "自動保存済み",
+  offline: "通信できません。つながったら保存します",
   failed: "保存できませんでした",
 };
 
 export function EditorHeader({ boardName, saveStatus, user }: Props) {
+  const unsaved = saveStatus === "offline" || saveStatus === "failed";
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5">
       <Logo />
@@ -36,7 +37,7 @@ export function EditorHeader({ boardName, saveStatus, user }: Props) {
       <p
         role="status"
         className={
-          saveStatus === "failed"
+          unsaved
             ? "ml-auto flex items-center gap-1.5 text-xs text-danger"
             : "ml-auto flex items-center gap-1.5 text-xs text-ink-3"
         }
@@ -44,14 +45,22 @@ export function EditorHeader({ boardName, saveStatus, user }: Props) {
         {saveStatus === "saving" ? (
           <LoaderCircle
             aria-hidden
-            className="size-3.5 motion-safe:animate-spin"
+            className="size-3.5 shrink-0 motion-safe:animate-spin"
           />
-        ) : saveStatus === "failed" ? (
-          <CloudOff aria-hidden className="size-3.5" />
+        ) : unsaved ? (
+          <CloudOff aria-hidden className="size-3.5 shrink-0" />
         ) : (
-          <Cloud aria-hidden className="size-3.5" />
+          <Cloud aria-hidden className="size-3.5 shrink-0" />
         )}
-        {SAVE_LABELS[saveStatus]}
+        {/* 長い文は、狭い画面（タブレット縦など）では短くする */}
+        {saveStatus === "offline" ? (
+          <>
+            <span className="max-lg:hidden">{SAVE_LABELS.offline}</span>
+            <span className="lg:hidden">未保存（通信待ち）</span>
+          </>
+        ) : (
+          SAVE_LABELS[saveStatus]
+        )}
       </p>
 
       <Link
