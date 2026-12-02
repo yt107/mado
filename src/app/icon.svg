@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
-  <!-- Mado のアイコン。ロゴ（components/logo.tsx）のオレンジの角丸の四角に、並んだ4つのマス。
-       16px でもつぶれないよう、ロゴの線のマスを、塗ったマスにしている -->
-  <rect width="28" height="28" rx="8" fill="#ee7a12" />
-  <g fill="#1f1205">
-    <rect x="5" y="5" width="7.5" height="7.5" rx="1.5" />
-    <rect x="15.5" y="5" width="7.5" height="7.5" rx="1.5" />
-    <rect x="5" y="15.5" width="7.5" height="7.5" rx="1.5" />
-    <rect x="15.5" y="15.5" width="7.5" height="7.5" rx="1.5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Mado のアイコン。ロゴ（components/logo.tsx）と同じ、オレンジの角丸の四角に、線で描いた4つの窓。
+       16px のマス目に合わせて描く（窓は4px、線は1px、窓のあいだは2px）。線がマス目の上にのるので、16px でもにじまない -->
+  <rect width="16" height="16" rx="4.5" fill="#ee7a12" />
+  <g fill="none" stroke="#1f1205" stroke-width="1">
+    <rect x="3.5" y="3.5" width="3" height="3" rx="0.5" />
+    <rect x="9.5" y="3.5" width="3" height="3" rx="0.5" />
+    <rect x="3.5" y="9.5" width="3" height="3" rx="0.5" />
+    <rect x="9.5" y="9.5" width="3" height="3" rx="0.5" />
   </g>
 </svg>
