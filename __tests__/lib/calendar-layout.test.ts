@@ -5,8 +5,10 @@ import {
   COMFORTABLE,
   COMPACT,
   fitSections,
+  monthBeside,
   pickListSizes,
   splitColumns,
+  stackedMonthHeight,
   type SectionInput,
 } from "@/lib/widgets/calendar-layout";
 
@@ -184,5 +186,44 @@ describe("calendarParts", () => {
     expect(
       part({ w: 1, h: 2 }, { showMonth: false, showUpcoming: false }),
     ).toEqual({ month: false, today: true, tomorrow: true, upcoming: false });
+  });
+});
+
+describe("monthBeside", () => {
+  test("幅が1マスなら、月表示を上に置く", () => {
+    expect(monthBeside({ w: 1 }, { width: 18, height: 40 })).toBe(false);
+  });
+
+  test("横に2マス以上で、縦長でなければ、左に置く", () => {
+    // PC の2×2、スマホ縦の2×2（ほぼ正方形）、横長
+    expect(monthBeside({ w: 2 }, { width: 40, height: 30 })).toBe(true);
+    expect(monthBeside({ w: 2 }, { width: 23, height: 25 })).toBe(true);
+    expect(monthBeside({ w: 2 }, { width: 30, height: 13 })).toBe(true);
+  });
+
+  test("縦長（スマホ縦の2×3）なら、上に置く", () => {
+    expect(monthBeside({ w: 2 }, { width: 23, height: 39 })).toBe(false);
+  });
+
+  test("測る前は、大きさ（マスの数）で決める", () => {
+    expect(monthBeside({ w: 2 }, null)).toBe(true);
+    expect(monthBeside({ w: 1 }, null)).toBe(false);
+  });
+});
+
+describe("stackedMonthHeight", () => {
+  test("ふつうは、幅から決まる高さにする（1行はマスの幅の0.8倍）", () => {
+    // 月の名前と曜日 4.2 + 6週 × (35 / 7 × 0.8 = 4)
+    expect(stackedMonthHeight(35, 100, 6)).toBeCloseTo(28.2);
+  });
+
+  test("高さの55%を超えないので、下に予定の場所が残る", () => {
+    expect(stackedMonthHeight(23, 30, 6)).toBeCloseTo(16.5);
+  });
+
+  test("週が少ない月は、低くなる", () => {
+    expect(stackedMonthHeight(35, 100, 5)).toBeLessThan(
+      stackedMonthHeight(35, 100, 6),
+    );
   });
 });

@@ -147,6 +147,34 @@ export function splitColumns<T extends { kind: "day" | "upcoming" }>(
   );
 }
 
+// 縦長とみなす、高さと幅の比。スマホ縦の2×3（幅の約1.6倍の高さ）は縦長、2×2（ほぼ正方形）は違う
+const TALL_RATIO = 1.3;
+
+// 月表示を、予定の左に並べるか。横に2マス以上で、縦長でない場所だけ。
+// 縦長の場所で左右に並べると、幅の狭い月表示が上に寄り、下が空くので、上下に並べる
+export function monthBeside(
+  size: { w: number },
+  box: { width: number; height: number } | null,
+): boolean {
+  if (size.w < 2) return false;
+  return !box || box.height <= box.width * TALL_RATIO;
+}
+
+// 上下に並べるときの、月表示の高さ（em）。
+// 月の名前と曜日の行に、週の数だけ行を足す。1行の高さはマスの幅の0.8倍まで、全体は高さの55%まで（残りは予定）
+const MONTH_HEAD = 4.2;
+const ROW_PER_CELL_WIDTH = 0.8;
+const MONTH_SHARE = 0.55;
+
+export function stackedMonthHeight(
+  width: number,
+  height: number,
+  weeks: number,
+): number {
+  const natural = MONTH_HEAD + weeks * (width / 7) * ROW_PER_CELL_WIDTH;
+  return Math.min(natural, height * MONTH_SHARE);
+}
+
 // 横長（高さが1マス）で、月表示の6週間が入る高さ。スマホの1マスの高さでは入らない
 const MONTH_MIN_HEIGHT = 12;
 
