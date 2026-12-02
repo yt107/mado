@@ -241,12 +241,17 @@ describe("カレンダー", () => {
       // 今日から続いている予定は、今日・明日のほうに出る
       event("続き", "2026-11-06", "2026-11-10"),
     ];
-    expect(upcomingEvents(events, "2026-11-06")).toMatchObject([
+    // 今日が11月6日で、明日の一覧も出すとき（あさってから）
+    expect(upcomingEvents(events, "2026-11-08")).toMatchObject([
       { event: { id: "c" }, date: "2026-11-08" },
       { event: { id: "b" }, date: "2026-11-08" },
       { event: { id: "d" }, date: "2026-11-08" },
       { event: { id: "e" }, date: "2026-11-12" },
     ]);
+    // 明日の一覧を出さないとき（明日から）は、明日の予定も入る
+    expect(
+      upcomingEvents(events, "2026-11-07").map(({ event }) => event.id),
+    ).toEqual(["明日", "c", "b", "d", "e"]);
   });
 
   test("その日にかかる予定（終日を先に）と、時刻の表し方", () => {

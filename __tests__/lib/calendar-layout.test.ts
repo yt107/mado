@@ -137,24 +137,27 @@ describe("calendarParts", () => {
     height = 30,
   ) => calendarParts(size, { ...all, ...settings }, height);
 
-  test("1×1 は、今日の予定だけを出す", () => {
+  test("1×1 は、今日の予定と、余ったところに「これから」を出す", () => {
     expect(part({ w: 1, h: 1 })).toEqual({
       month: false,
       today: true,
       tomorrow: false,
-      upcoming: false,
+      upcoming: true,
     });
+    expect(part({ w: 1, h: 1 }, { showUpcoming: false }).upcoming).toBe(false);
   });
 
   test("1×1 で今日の予定を切ると、月表示、それも切ると明日の予定を出す", () => {
-    expect(part({ w: 1, h: 1 }, { showToday: false })).toMatchObject({
+    // 月表示のときは、「これから」を出さない
+    expect(part({ w: 1, h: 1 }, { showToday: false })).toEqual({
       month: true,
       today: false,
       tomorrow: false,
+      upcoming: false,
     });
     expect(
       part({ w: 1, h: 1 }, { showToday: false, showMonth: false }),
-    ).toMatchObject({ month: false, today: false, tomorrow: true });
+    ).toEqual({ month: false, today: false, tomorrow: true, upcoming: true });
   });
 
   test("横長は、高さが足りれば月表示も出す", () => {
