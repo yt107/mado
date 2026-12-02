@@ -34,8 +34,10 @@ import {
   calendarParts,
   COLUMN_GAP,
   fitSections,
+  monthBeside,
   pickListSizes,
   splitColumns,
+  stackedMonthHeight,
   type ListSizes,
 } from "@/lib/widgets/calendar-layout";
 import { localDateString } from "@/lib/widgets/countdown";
@@ -179,7 +181,8 @@ type Section = {
 // - 1×1：今日の予定
 // - 横長（高さが1マス）：左に月表示、右に今日・明日の予定
 // - 横も縦も2マス以上：左に縦いっぱいの月表示、右に今日・明日・これからの予定
-// - 縦長（幅が1マス）：上に月表示、下に今日・明日・これからの予定
+// - 縦長（幅が1マス、またはスマホ縦の2×3のように高さが幅よりずっと大きい）：
+//   上に月表示、下に今日・明日・これからの予定。幅が2マス以上なら、月表示を幅いっぱいに広げる
 export function CalendarView({
   settings,
   data,
@@ -198,7 +201,7 @@ export function CalendarView({
   );
   const short = size.h === 1;
   const parts = calendarParts(size, settings, box?.height ?? Infinity);
-  const side = parts.month && size.w >= 2;
+  const side = parts.month && monthBeside(size, box);
 
   const day = (title: string, date: string): Section => ({
     kind: "day",
@@ -222,6 +225,16 @@ export function CalendarView({
       ? [...days, upcoming]
       : days;
   const hasLists = parts.today || parts.tomorrow || parts.upcoming;
+  // 幅が2マス以上の縦長では、月表示を上に、幅いっぱいに広げる。高さは、下の予定の分を残して決める
+  const stackedHeight =
+    parts.month && !side && hasLists && size.w >= 2 && box
+      ? stackedMonthHeight(
+          box.width,
+          box.height,
+          monthGrid(now.getFullYear(), now.getMonth(), settings.weekStart)
+            .length / 7,
+        )
+      : null;
   const message = empty ?? (state?.loading ? "読み込み中…" : null);
   // 1行の高さでは、名前の行をやめて、最初の見出しにアイコンを付ける
   const iconInList = !parts.month && short && sections.length > 0 && !message;
@@ -261,17 +274,21 @@ export function CalendarView({
             settings={settings}
             events={data.events}
             colors={colors}
-            // 横に並べるときと、月表示だけのときは、高さいっぱいに広げる
-            fill={side || !hasLists}
+            // 横に並べるときと、月表示だけのときは、高さいっぱいに広げる。
+            // 縦長で上に置くときは、決めた高さいっぱいに広げる
+            fill={side || !hasLists || stackedHeight !== null}
             roomy={!short}
+            height={stackedHeight}
             className={
-              !side || !hasLists
-                ? undefined
-                : short
-                  ? "w-[min(48%,115cqh)] shrink-0"
-                  : size.w === 2
-                    ? "w-1/2 shrink-0"
-                    : "w-[45%] shrink-0"
+              stackedHeight !== null
+                ? "shrink-0"
+                : !side || !hasLists
+                  ? undefined
+                  : short
+                    ? "w-[min(48%,115cqh)] shrink-0"
+                    : size.w === 2
+                      ? "w-1/2 shrink-0"
+                      : "w-[45%] shrink-0"
             }
           />
         )}
@@ -320,6 +337,7 @@ function MonthView({
   colors,
   fill,
   roomy,
+  height = null,
   className,
 }: {
   now: Date;
@@ -329,6 +347,8 @@ function MonthView({
   fill: boolean;
   // 縦に余裕があれば、月の名前の下を空ける
   roomy: boolean;
+  // 高さ（em）。上下に並べるときに決める。fill の中の [container-type:size] は、高さが決まっていないとつぶれる
+  height?: number | null;
   className?: string;
 }) {
   const today = localDateString(now);
@@ -350,6 +370,7 @@ function MonthView({
         fill && !className && "flex-1",
         className,
       )}
+      style={height === null ? undefined : { height: em(height) }}
     >
       <p
         className={cx(

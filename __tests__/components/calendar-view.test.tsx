@@ -148,6 +148,23 @@ describe("CalendarView の並べ方", () => {
     expect(headings()[1]).toContain("明日・11/29(日)");
   });
 
+  test("縦長の2×3（スマホ縦）は、上に月表示、下に予定を出す", () => {
+    box = { width: 23, height: 39 };
+    const { container } = view({ w: 2, h: 3 }, { events });
+    expect(month()).not.toBeNull();
+    // 上下に並べるときだけ、月表示と予定のあいだに線を引く
+    expect(container.querySelector("hr")).not.toBeNull();
+    expect(headings()[0]).toBe("今日・11月28日(土)2件");
+    expect(screen.getByText("締め切り")).toBeTruthy();
+  });
+
+  test("ほぼ正方形の2×2は、左右に並べる", () => {
+    box = { width: 23, height: 25 };
+    const { container } = view({ w: 2, h: 2 }, { events });
+    expect(month()).not.toBeNull();
+    expect(container.querySelector("hr")).toBeNull();
+  });
+
   test("1×1 は今日の予定だけ。今日の予定を切ると、月表示になる", () => {
     box = { width: 20, height: 13 };
     const { unmount } = view({ w: 1, h: 1 }, { events });
