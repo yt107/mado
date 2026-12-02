@@ -178,7 +178,7 @@ type Section = {
 };
 
 // 大きさごとの並べ方（calendar-layout.ts）
-// - 1×1：今日の予定
+// - 1×1：今日の予定。下が余れば、これからの予定
 // - 横長（高さが1マス）：左に月表示、右に今日・明日の予定
 // - 横も縦も2マス以上：左に縦いっぱいの月表示、右に今日・明日・これからの予定
 // - 縦長（幅が1マス、またはスマホ縦の2×3のように高さが幅よりずっと大きい）：
@@ -213,11 +213,17 @@ export function CalendarView({
     ...(parts.today ? [day("今日", today)] : []),
     ...(parts.tomorrow ? [day("明日", tomorrow)] : []),
   ];
+  // 「これから」は、明日を出すならあさってから、出さないなら明日から（明日の予定が抜けないように）
   const upcoming: Section = {
     kind: "upcoming",
     title: "これから",
     date: null,
-    events: parts.upcoming ? upcomingEvents(data.events, today) : [],
+    events: parts.upcoming
+      ? upcomingEvents(
+          data.events,
+          parts.tomorrow ? tomorrowOf(tomorrow) : tomorrow,
+        )
+      : [],
   };
   // 「これから」は、予定がなければ出さない（今日・明日を切っているときは、ないことが分かるように出す）
   const sections =

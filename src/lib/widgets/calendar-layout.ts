@@ -191,7 +191,8 @@ export type CalendarParts = {
 };
 
 // 大きさと設定から、出すものを決める。
-// - 1×1：今日の予定だけ。今日の予定を切っていれば月表示、それも切っていれば明日の予定
+// - 1×1：今日の予定。今日の予定を切っていれば月表示、それも切っていれば明日の予定。
+//   月表示でなければ、余ったところに「これから」を出す（今日の予定がない日に、空かないように）
 // - 横長（高さが1マス）：高さが足りなければ、月表示をやめて予定だけにする
 // - ほか：設定のとおり
 export function calendarParts(
@@ -206,7 +207,7 @@ export function calendarParts(
       month,
       today: showToday,
       tomorrow: !showToday && !month && showTomorrow,
-      upcoming: false,
+      upcoming: !month && showUpcoming,
     };
   }
   const lists = showToday || showTomorrow || showUpcoming;

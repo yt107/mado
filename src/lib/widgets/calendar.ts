@@ -302,13 +302,13 @@ function startDateOf(event: CalendarEvent) {
   return event.allDay ? event.start : localDateString(new Date(event.start));
 }
 
-// 「これからの予定」：あさって以降に始まる予定を、早い順に並べる。
-// 今日や明日から続いている予定は、今日・明日のほうに出るので入れない
+// 「これからの予定」：from の日から後に始まる予定を、早い順に並べる。
+// from は、今日・明日の一覧を出す次の日（ふつうはあさって。明日を出さないときは明日）。
+// それより前から続いている予定は、今日・明日のほうに出るので入れない
 export function upcomingEvents(
   events: CalendarEvent[],
-  today: string,
+  from: string,
 ): ListedEvent[] {
-  const from = shiftDate(today, 2);
   return events
     .map((event) => ({ event, date: startDateOf(event) }))
     .filter(({ date }) => date >= from)

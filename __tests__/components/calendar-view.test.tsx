@@ -165,16 +165,27 @@ describe("CalendarView の並べ方", () => {
     expect(container.querySelector("hr")).toBeNull();
   });
 
-  test("1×1 は今日の予定だけ。今日の予定を切ると、月表示になる", () => {
+  test("1×1 は今日の予定と、余ったところに「これから」。今日の予定を切ると、月表示になる", () => {
     box = { width: 20, height: 13 };
     const { unmount } = view({ w: 1, h: 1 }, { events });
     expect(month()).toBeNull();
-    expect(headings()).toEqual(["今日・11月28日(土)2件"]);
+    expect(headings()).toEqual(["今日・11月28日(土)2件", "これから"]);
+    // 明日の一覧がないので、「これから」は明日の予定から
+    expect(screen.getByText("ジム")).toBeTruthy();
     unmount();
 
     view({ w: 1, h: 1 }, { events, settings: { showToday: false } });
     expect(month()).not.toBeNull();
     expect(headings()).toEqual([]);
+  });
+
+  test("1×1 で今日の予定がない日も、これからの予定で埋める", () => {
+    box = { width: 20, height: 13 };
+    view({ w: 1, h: 1 }, { events: events.slice(2) });
+    expect(headings()).toEqual(["今日・11月28日(土)0件", "これから"]);
+    expect(screen.getByText("予定はありません")).toBeTruthy();
+    expect(screen.getByText("ジム")).toBeTruthy();
+    expect(screen.getByText("締め切り")).toBeTruthy();
   });
 
   test("入りきらない予定は「ほか○件」にし、1件を1行にする", () => {
