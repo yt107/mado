@@ -8,7 +8,11 @@ import {
   localDateString,
 } from "@/lib/widgets/countdown";
 import { relativeTimeLabel } from "@/lib/widgets/memo";
-import { todoSettingsSchema, visibleTodoItems } from "@/lib/widgets/todo";
+import {
+  readTodoSettings,
+  todoSettingsSchema,
+  visibleTodoItems,
+} from "@/lib/widgets/todo";
 
 // 端末の時刻（テストを動かす場所の時刻）で、2026-11-06 10:30 を作る
 const now = new Date(2026, 10, 6, 10, 30);
@@ -113,5 +117,26 @@ describe("ToDo の並び", () => {
         ),
       ),
     ).toEqual(["B", "C"]);
+  });
+});
+
+describe("ToDo の見た目の設定", () => {
+  test("文字の大きさと背景を足す前の設定は、今までと同じ見た目（中・標準）で読む", () => {
+    expect(
+      readTodoSettings({ showCompleted: false, completedToBottom: true }),
+    ).toEqual({
+      showCompleted: false,
+      completedToBottom: true,
+      fontSize: "medium",
+      color: "default",
+    });
+  });
+
+  test("背景は、標準とメモと同じ5色だけ", () => {
+    expect(todoSettingsSchema.safeParse({ color: "dark" }).success).toBe(true);
+    expect(todoSettingsSchema.safeParse({ color: "red" }).success).toBe(false);
+    expect(todoSettingsSchema.safeParse({ fontSize: "huge" }).success).toBe(
+      false,
+    );
   });
 });

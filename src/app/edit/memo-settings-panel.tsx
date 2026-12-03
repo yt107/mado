@@ -3,15 +3,19 @@
 import { StickyNote } from "lucide-react";
 import { useId } from "react";
 
-import { cx } from "@/lib/cx";
 import {
   MEMO_BODY_MAX,
-  MEMO_COLORS,
   readMemoSettings,
   type MemoSettings,
 } from "@/lib/widgets/memo";
 
-import { PanelShell, Segmented } from "./panel-parts";
+import {
+  ColorSwatches,
+  FONT_SIZE_OPTIONS,
+  PAPER_SWATCHES,
+  PanelShell,
+  Segmented,
+} from "./panel-parts";
 
 type Props = {
   settings: Record<string, unknown>;
@@ -20,14 +24,6 @@ type Props = {
   onSettingsChange: (settings: MemoSettings) => void;
   onBodyChange: (body: string) => void;
   onClose: () => void;
-};
-
-const COLOR_LABELS: Record<MemoSettings["color"], [string, string]> = {
-  yellow: ["黄色", "#efdfae"],
-  pink: ["ピンク", "#f2c4ce"],
-  blue: ["水色", "#c7ddf2"],
-  green: ["緑", "#cde8c7"],
-  dark: ["黒", "#2a2f38"],
 };
 
 // メモの設定（画面設計「ウィジェット設定（メモ）」）。本文は打つたびにボードに出て、少し待ってから保存する
@@ -74,47 +70,16 @@ export function MemoSettingsPanel({
       <Segmented
         legend="文字の大きさ"
         value={s.fontSize}
-        options={[
-          ["small", "小"],
-          ["medium", "中"],
-          ["large", "大"],
-        ]}
+        options={FONT_SIZE_OPTIONS}
         onChange={(fontSize) => onSettingsChange({ ...s, fontSize })}
       />
 
-      <fieldset>
-        <legend className="mb-2 text-xs font-bold text-ink-2">背景</legend>
-        <div className="flex gap-2.5">
-          {MEMO_COLORS.map((color) => {
-            const [label, value] = COLOR_LABELS[color];
-            return (
-              <label
-                key={color}
-                title={label}
-                className="grid size-9 cursor-pointer place-items-center rounded-full ring-offset-2 ring-offset-surface has-checked:ring-2 has-checked:ring-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-accent"
-              >
-                <input
-                  type="radio"
-                  name={`${id}-color`}
-                  value={color}
-                  checked={s.color === color}
-                  onChange={() => onSettingsChange({ ...s, color })}
-                  aria-label={label}
-                  className="sr-only"
-                />
-                <span
-                  aria-hidden
-                  className={cx(
-                    "size-8 rounded-full",
-                    color === "dark" && "border border-line",
-                  )}
-                  style={{ backgroundColor: value }}
-                />
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+      <ColorSwatches
+        legend="背景"
+        value={s.color}
+        options={PAPER_SWATCHES}
+        onChange={(color) => onSettingsChange({ ...s, color })}
+      />
     </PanelShell>
   );
 }

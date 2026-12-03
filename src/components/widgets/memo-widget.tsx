@@ -18,22 +18,18 @@ export function MemoWidget({ widget }: { widget: BoardWidget }) {
   const settings = readMemoSettings(widget.settings);
   const now = useNow();
   const memo = widget.memo ?? null;
-  const dark = settings.color === "dark";
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-[0.5em]">
-        <p
-          className={cx(
-            "flex items-center gap-[0.4em] font-bold",
-            dark ? "text-ink-2" : "opacity-70",
-          )}
-        >
+        {/* 薄い文字は、背景に合わせた文字を透けさせて作る。決まったグレー（text-ink-2 など）は、
+            端末がライトのとき「黒」の背景の上でほとんど見えなくなる */}
+        <p className="flex items-center gap-[0.4em] font-bold opacity-70">
           <StickyNote aria-hidden className="size-[1.05em]" />
           メモ
         </p>
         {memo && now && (
-          <p className={cx("text-[0.8em]", dark ? "text-ink-3" : "opacity-60")}>
+          <p className="text-[0.8em] opacity-60">
             {relativeTimeLabel(new Date(memo.updatedAt), now)}
           </p>
         )}

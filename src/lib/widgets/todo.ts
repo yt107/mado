@@ -1,16 +1,25 @@
 import * as z from "zod";
 
+import { MEMO_COLORS } from "./memo";
+
 // ToDo の設定（widgets.settings）と、項目の決まり
 
 export const TODO_TITLE_MAX = 100;
 // 1つの ToDo に入れられる項目の数（増えすぎて画面も DB も重くならないように）
 export const TODO_ITEMS_MAX = 50;
 
+// 背景の色。「標準」はほかのウィジェットと同じカードの色で、残りはメモと同じ5色
+export const TODO_COLORS = ["default", ...MEMO_COLORS] as const;
+
 export const todoSettingsSchema = z.object({
   // 完了した項目も出すか
   showCompleted: z.boolean().default(true),
   // 完了した項目を下にまとめるか
   completedToBottom: z.boolean().default(false),
+  // 項目の文字の大きさ。「中」が、設定を足す前と同じ大きさ
+  fontSize: z.enum(["small", "medium", "large"]).default("medium"),
+  // 「標準」が、設定を足す前と同じ見た目
+  color: z.enum(TODO_COLORS).default("default"),
 });
 
 export type TodoSettings = z.infer<typeof todoSettingsSchema>;

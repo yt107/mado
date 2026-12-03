@@ -314,6 +314,8 @@ ToDo の項目を、いちばん下に足す。
 |---|---|---|
 | `showCompleted` | 完了した項目も出すか | `true` |
 | `completedToBottom` | 完了した項目を下にまとめるか | `false` |
+| `fontSize` | 項目の文字の大きさ。`"small"`、`"medium"`、`"large"` | `"medium"` |
+| `color` | 背景。`"default"`（ほかのウィジェットと同じカードの色）と、メモと同じ `"yellow"`、`"pink"`、`"blue"`、`"green"`、`"dark"` | `"default"` |
 
 **メモ（`type: "memo"`）**
 

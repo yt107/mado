@@ -12,8 +12,24 @@ import {
   type TodoSettings,
 } from "@/lib/widgets/todo";
 
-import { isComposing, PanelShell, Switch } from "./panel-parts";
+import {
+  ColorSwatches,
+  FONT_SIZE_OPTIONS,
+  isComposing,
+  PAPER_SWATCHES,
+  PanelShell,
+  Segmented,
+  Switch,
+} from "./panel-parts";
 import { useDragSort } from "./use-drag-sort";
+
+// 背景の色。「標準」は、ほかのウィジェットと同じカードの色で、端末の明るさ（ライト・ダーク）に合わせて変わる。
+// そのため、見本の丸はライトとダークのカードの色（globals.css の --c-card）を半分ずつ塗る
+const SWATCHES: readonly (readonly [TodoSettings["color"], string, string])[] =
+  [
+    ["default", "標準", "linear-gradient(135deg, #ffffff 50%, #16171b 50%)"],
+    ...PAPER_SWATCHES,
+  ];
 
 type Props = {
   settings: Record<string, unknown>;
@@ -197,6 +213,20 @@ export function TodoSettingsPanel({
           }
         />
       </section>
+
+      <Segmented
+        legend="文字の大きさ"
+        value={s.fontSize}
+        options={FONT_SIZE_OPTIONS}
+        onChange={(fontSize) => onSettingsChange({ ...s, fontSize })}
+      />
+
+      <ColorSwatches
+        legend="背景"
+        value={s.color}
+        options={SWATCHES}
+        onChange={(color) => onSettingsChange({ ...s, color })}
+      />
 
       <p className="flex gap-1.5 text-xs leading-relaxed text-ink-3">
         <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />

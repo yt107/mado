@@ -3,6 +3,7 @@ import type { BoardWidget } from "@/lib/board/schema";
 import type { Placement } from "@/lib/board/templates";
 import { cx } from "@/lib/cx";
 import { readMemoSettings, type MemoSettings } from "@/lib/widgets/memo";
+import { readTodoSettings } from "@/lib/widgets/todo";
 import { WIDGET_LABELS } from "@/lib/widgets/types";
 import { readWeatherSettings } from "@/lib/widgets/weather";
 
@@ -14,8 +15,8 @@ import { NewsWidget } from "./news-widget";
 import { TodoWidget } from "./todo-widget";
 import { WeatherWidget } from "./weather-widget";
 
-// メモの背景の色（画面設計「メモの設定」の5色）。濃い色だけ、文字を明るくする
-const MEMO_TONES: Record<MemoSettings["color"], string> = {
+// メモと ToDo の背景の色（画面設計「メモの設定」の5色）。濃い色だけ、文字を明るくする
+const PAPER_TONES: Record<MemoSettings["color"], string> = {
   yellow: "bg-memo text-memo-ink",
   pink: "bg-[#f2c4ce] text-[#3d2228]",
   blue: "bg-[#c7ddf2] text-[#1e2d3d]",
@@ -31,15 +32,21 @@ const WEATHER_TONES = {
   transparent: "bg-transparent text-ink",
 } as const;
 
-// 種類ごとの色（画面設計：天気は青のグラデーション、メモは設定の色、ほかはカード色）
+const CARD_TONE = "bg-card text-ink";
+
+// 種類ごとの色（画面設計：天気は青のグラデーション、メモと ToDo は設定の色、ほかはカード色）
 function toneOf(widget: BoardWidget) {
   if (widget.type === "weather") {
     return WEATHER_TONES[readWeatherSettings(widget.settings).background];
   }
   if (widget.type === "memo") {
-    return MEMO_TONES[readMemoSettings(widget.settings).color];
+    return PAPER_TONES[readMemoSettings(widget.settings).color];
   }
-  return "bg-card text-ink";
+  if (widget.type === "todo") {
+    const { color } = readTodoSettings(widget.settings);
+    return color === "default" ? CARD_TONE : PAPER_TONES[color];
+  }
+  return CARD_TONE;
 }
 
 type Props = {

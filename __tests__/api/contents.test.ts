@@ -326,6 +326,23 @@ describe("設定（ToDo・メモ・カウントダウン）", () => {
     expect(res.status).toBe(400);
   });
 
+  test("ToDo の文字の大きさと背景を変えられ、決まった色だけを受け付ける", async () => {
+    const ok = await send("PATCH", `/api/widgets/${byType.todo!.id}`, {
+      settings: { fontSize: "large", color: "green" },
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).settings).toEqual({
+      showCompleted: true,
+      completedToBottom: false,
+      fontSize: "large",
+      color: "green",
+    });
+    const ng = await send("PATCH", `/api/widgets/${byType.todo!.id}`, {
+      settings: { color: "red" },
+    });
+    expect(ng.status).toBe(400);
+  });
+
   test("メモの色は決まった5色だけ", async () => {
     const ok = await send("PATCH", `/api/widgets/${byType.memo!.id}`, {
       settings: { color: "pink", fontSize: "large" },
