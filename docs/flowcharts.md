@@ -1,12 +1,53 @@
 # 機能ごとの処理の流れ（Mado）
 
-分かれ道のある機能について、開始から終了までの流れを1つずつ図にする。図の記号は、角の丸い四角が開始・終了、四角が処理、ひし形が判断（Yes／No などで分かれる）。見出しのカッコ内は、設計書の「03機能一覧表」の No。
+図1 で、Mado を開いてから閉じるまでの全体の流れを示す。図2 から先は、分かれ道のある機能について、開始から終了までの流れを1つずつ詳しく示す。図1 の中の「図2」などは、その部分を詳しく示した図を指す。
 
-## 1. ログイン・会員登録（No 1〜5）
+図の記号は、角の丸い四角が開始・終了、四角が処理、ひし形が判断（Yes／No などで分かれる）。見出しのカッコ内は、設計書の「03機能一覧表」の No。
+
+## 図1 全体の流れ
 
 ```mermaid
 ---
-title: ログイン・会員登録
+title: 図1 全体の流れ
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#ffffff"
+    primaryBorderColor: "#333333"
+    primaryTextColor: "#111111"
+    lineColor: "#333333"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    wrappingWidth: 400
+    rankSpacing: 40
+---
+flowchart TD
+  start("開始") --> open["Madoを開く"]
+  open --> loggedIn{"ログイン<br/>しているか"}
+  loggedIn -->|No| login["ログイン・会員登録（図2）"]
+  loggedIn -->|Yes| hasBoard{"ボードがあるか"}
+  login --> hasBoard
+  hasBoard -->|No| setup["初期設定（図3）"]
+  hasBoard -->|Yes| display["表示モードで、<br/>ボードを画面いっぱいに出す"]
+  setup --> display
+  display --> toEdit{"「編集に戻る」を<br/>押したか"}
+  toEdit -->|No| keep["そのまま表示を続ける"]
+  toEdit -->|Yes| edit["編集モードを開く<br/>（メモの下書きを戻す：図6）"]
+  edit --> work["ウィジェットを置き（図4）、設定する<br/>（メモ：図5、カレンダー：図7、ニュース：図8）"]
+  work --> next{"次に何をするか"}
+  next -->|表示モードへ| display
+  next -->|ログアウト| logout["ログアウトし、<br/>この端末のメモの下書きを消す"]
+  next -->|退会| withdraw["マイページで退会する（図9）"]
+  keep --> finish("終了")
+  logout --> finish
+  withdraw --> finish
+```
+
+## 図2 ログイン・会員登録（No 1〜5）
+
+```mermaid
+---
+title: 図2 ログイン・会員登録
 config:
   theme: base
   themeVariables:
@@ -38,11 +79,11 @@ flowchart TD
   display --> finish
 ```
 
-## 2. 初期設定（No 7、8）
+## 図3 初期設定（No 7、8）
 
 ```mermaid
 ---
-title: 初期設定
+title: 図3 初期設定
 config:
   theme: base
   themeVariables:
@@ -74,11 +115,11 @@ flowchart TD
   error --> finish
 ```
 
-## 3. ウィジェットの配置（No 9、10）
+## 図4 ウィジェットの配置（No 9、10）
 
 ```mermaid
 ---
-title: ウィジェットの配置
+title: 図4 ウィジェットの配置
 config:
   theme: base
   themeVariables:
@@ -105,11 +146,11 @@ flowchart TD
   show --> finish
 ```
 
-## 4. メモの保存（No 21）
+## 図5 メモの保存（No 21）
 
 ```mermaid
 ---
-title: メモの保存
+title: 図5 メモの保存
 config:
   theme: base
   themeVariables:
@@ -136,11 +177,11 @@ flowchart TD
   failed --> finish
 ```
 
-## 5. メモの下書きを戻す（No 21）
+## 図6 メモの下書きを戻す（No 21）
 
 ```mermaid
 ---
-title: メモの下書きを戻す
+title: 図6 メモの下書きを戻す
 config:
   theme: base
   themeVariables:
@@ -171,11 +212,11 @@ flowchart TD
   later --> finish
 ```
 
-## 6. カレンダーの登録（No 19）
+## 図7 カレンダーの登録（No 19）
 
 ```mermaid
 ---
-title: カレンダーの登録
+title: 図7 カレンダーの登録
 config:
   theme: base
   themeVariables:
@@ -201,11 +242,11 @@ flowchart TD
   show --> finish
 ```
 
-## 7. ニュースのフィード登録（No 23）
+## 図8 ニュースのフィード登録（No 23）
 
 ```mermaid
 ---
-title: ニュースのフィード登録
+title: 図8 ニュースのフィード登録
 config:
   theme: base
   themeVariables:
@@ -240,11 +281,11 @@ flowchart TD
   show --> finish
 ```
 
-## 8. 退会（No 32）
+## 図9 退会（No 32）
 
 ```mermaid
 ---
-title: 退会
+title: 図9 退会
 config:
   theme: base
   themeVariables:
