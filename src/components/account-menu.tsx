@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { authClient } from "@/lib/auth-client";
+import { clearMemoDrafts } from "@/lib/memo-drafts";
 
 type User = { name: string; email: string };
 
@@ -13,13 +14,17 @@ export function initialOf(user: User) {
   return (user.name || user.email).charAt(0).toUpperCase();
 }
 
-// ログアウトして、ログインの画面へ移る
+// ログアウトして、ログインの画面へ移る。
+// この端末に残っているメモの下書きも消す（共用の端末で、次の人に見えないように）
 export function useSignOut() {
   const router = useRouter();
   return () => {
     void authClient.signOut({
       fetchOptions: {
-        onSuccess: () => router.push("/login"),
+        onSuccess: () => {
+          clearMemoDrafts();
+          router.push("/login");
+        },
       },
     });
   };

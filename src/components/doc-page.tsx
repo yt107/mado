@@ -7,14 +7,16 @@ import { CONTACT_FORM_URL, POLICY_EFFECTIVE_DATE } from "@/lib/site";
 import { Logo } from "./logo";
 import { SiteFooterLinks } from "./site-footer-links";
 
-// 利用規約やプライバシーポリシーなど、読むためのページの枠
+// 利用規約やプライバシーポリシーなど、読むためのページの枠。revisedOn は、改めた日（あれば）
 export function DocPage({
   title,
   lead,
+  revisedOn,
   children,
 }: {
   title: string;
   lead: ReactNode;
+  revisedOn?: string;
   children: ReactNode;
 }) {
   return (
@@ -26,7 +28,10 @@ export function DocPage({
       </header>
       <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-12 sm:px-10">
         <h1 className="text-3xl font-bold">{title}</h1>
-        <p className="mt-2 text-sm text-ink-3">{POLICY_EFFECTIVE_DATE} 制定</p>
+        <p className="mt-2 text-sm text-ink-3">
+          {POLICY_EFFECTIVE_DATE} 制定
+          {revisedOn && `・${revisedOn} 改定`}
+        </p>
         <div className="mt-6 leading-relaxed text-ink-2">{lead}</div>
         <div className="mt-10 flex flex-col gap-9">{children}</div>
       </main>

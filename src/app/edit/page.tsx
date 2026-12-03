@@ -34,5 +34,10 @@ async function Edit() {
   if (!board) {
     redirect("/setup");
   }
-  return <Editor board={board} user={{ name: user.name, email: user.email }} />;
+  return (
+    <Editor
+      board={board}
+      user={{ id: user.id, name: user.name, email: user.email }}
+    />
+  );
 }
