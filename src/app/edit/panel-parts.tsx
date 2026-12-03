@@ -3,13 +3,14 @@
 import { ChevronDown, RefreshCw, X, type LucideIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
 
+import type { MemoSettings } from "@/lib/widgets/memo";
 import {
   REFRESH_MINUTES,
   refreshLabel,
   type RefreshMinutes,
 } from "@/lib/widgets/refresh";
 
-// 設定パネルの共通の部品（枠、スイッチ、切り替えボタン）
+// 設定パネルの共通の部品（枠、スイッチ、切り替えボタン、色の見本）
 
 type ShellProps = {
   icon: LucideIcon;
@@ -133,6 +134,73 @@ export function Segmented<T extends string>({
               className="sr-only"
             />
             {label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+// 文字の大きさの選び方（メモと ToDo）
+export const FONT_SIZE_OPTIONS = [
+  ["small", "小"],
+  ["medium", "中"],
+  ["large", "大"],
+] as const;
+
+// メモと ToDo の背景の色の見本（値、名前、丸の塗り）。画面設計「メモの設定」の5色
+export const PAPER_SWATCHES: readonly (readonly [
+  MemoSettings["color"],
+  string,
+  string,
+])[] = [
+  ["yellow", "黄色", "#efdfae"],
+  ["pink", "ピンク", "#f2c4ce"],
+  ["blue", "水色", "#c7ddf2"],
+  ["green", "緑", "#cde8c7"],
+  ["dark", "黒", "#2a2f38"],
+];
+
+// 背景の色を選ぶ（ラジオボタンを、色の丸の見た目にする）。名前は読み上げと、マウスを載せたときに出す
+export function ColorSwatches<T extends string>({
+  legend,
+  value,
+  options,
+  onChange,
+}: {
+  legend: string;
+  value: T;
+  options: readonly (readonly [T, string, string])[];
+  onChange: (value: T) => void;
+}) {
+  const name = useId();
+  return (
+    <fieldset>
+      <legend className="mb-2 text-xs font-bold text-ink-2">{legend}</legend>
+      {/* パネルの幅（PC で約 260px）に、6色まで1行で並ぶ間隔にする */}
+      <div className="flex flex-wrap gap-2">
+        {options.map(([option, label, color]) => (
+          <label
+            key={option}
+            title={label}
+            // 選んだ印は ring（影）で描く。ハイコントラストの設定では影が消えるので、そのときは線で描く
+            className="grid size-9 cursor-pointer place-items-center rounded-full ring-offset-2 ring-offset-surface has-checked:ring-2 has-checked:ring-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-accent forced-colors:has-checked:outline-2"
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option}
+              checked={value === option}
+              onChange={() => onChange(option)}
+              aria-label={label}
+              className="sr-only"
+            />
+            {/* 白や黒の丸も、パネルの色に埋もれないよう、ふちを付ける。色そのものが選ぶ中身なので、ハイコントラストの設定でも塗りを残す */}
+            <span
+              aria-hidden
+              className="size-8 rounded-full border border-line forced-color-adjust-none"
+              style={{ background: color }}
+            />
           </label>
         ))}
       </div>
