@@ -40,6 +40,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - データ構造とルール：`docs/er.md`
 - 画面設計：`docs/personal_dashboard.pen`（Pencil の MCP ツールだけで読み書きする）
+- 機能ごとの処理の流れ：`docs/flowcharts.md`
 
 ## 守ること
 
