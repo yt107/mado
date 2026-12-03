@@ -8,12 +8,15 @@ import {
   Move,
   PanelLeftOpen,
   Scaling,
+  StickyNote,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -37,6 +40,7 @@ import {
 } from "@/lib/board/edit";
 import { clampSize, findFreeSpot } from "@/lib/board/layout";
 import type { BoardDetail, BoardWidget } from "@/lib/board/schema";
+import { decideMemoDraft } from "@/lib/memo-drafts";
 import type { Placement } from "@/lib/board/templates";
 import type {
   CalendarColor,
@@ -62,13 +66,18 @@ import { TodoSettingsPanel } from "./todo-settings-panel";
 import { WeatherSettingsPanel } from "./weather-settings-panel";
 import { EditBoard, type BoardHandle, type DropPreview } from "./edit-board";
 import { EditorHeader } from "./editor-header";
+import {
+  MemoDraftDialog,
+  type MemoDraftChoice,
+  type MemoDraftConflict,
+} from "./memo-draft-dialog";
 import { useDebouncedSaves } from "./use-debounced-saves";
 import { useUnsavedMemos } from "./use-unsaved-memos";
 import { WidgetPalette, type PaletteStatus } from "./widget-palette";
 
 type Props = {
   board: BoardDetail;
-  user: { name: string; email: string };
+  user: { id: string; name: string; email: string };
 };
 
 type PaletteDrag = {
@@ -134,8 +143,11 @@ export function Editor({ board, user }: Props) {
   const saves = useDebouncedSaves();
   const { flush } = saves;
 
-  const unsavedMemos = useUnsavedMemos();
+  const unsavedMemos = useUnsavedMemos(user.id, board.widgets);
   const { applyTo: applyUnsavedMemos, hasAny: hasUnsavedMemos } = unsavedMemos;
+  // 前に開いたときに保存できなかったメモのうち、ほかの端末でメモが変わっていたもの（どちらを使うか選んでもらう）
+  const [draftConflicts, setDraftConflicts] = useState<MemoDraftConflict[]>([]);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
 
   const loadServerState = useCallback(async () => {
     flush();
@@ -360,10 +372,72 @@ export function Editor({ board, user }: Props) {
           param: { widgetId },
           json: { body },
         });
-        if (res.ok) unsavedMemos.markSaved(widgetId, body);
+        if (res.ok) {
+          const saved = await res.json();
+          unsavedMemos.markSaved(widgetId, body, saved.updatedAt);
+        }
         return res;
       }, key),
     );
+  }
+
+  // 開いたときに一度だけ、この端末に残っていたメモの下書きを片付ける
+  // （ブラウザの保存領域は、画面を開いてからしか読めない）。
+  // サーバーと同じなら消す。サーバーのメモが変わっていなければ、画面に戻して送る。
+  // ほかの端末で変わっていたら、どちらを使うか選んでもらう
+  const handleStoredDrafts = useEffectEvent(() => {
+    const conflicts: MemoDraftConflict[] = [];
+    let restored = 0;
+    for (const [widgetId, draft] of unsavedMemos.readStored()) {
+      const widget = board.widgets.find(
+        (w) => w.id === widgetId && w.type === "memo",
+      );
+      if (!widget) {
+        // メモのウィジェットを外した、または別のボードのもの
+        unsavedMemos.dropStored(widgetId);
+        continue;
+      }
+      const server = widget.memo ?? null;
+      switch (decideMemoDraft(draft, server)) {
+        case "discard":
+          unsavedMemos.dropStored(widgetId);
+          break;
+        case "restore":
+          changeMemoBody(widgetId, draft.body);
+          restored += 1;
+          break;
+        case "ask":
+          conflicts.push({ widgetId, draft, server });
+          break;
+      }
+    }
+    if (restored > 0) {
+      const message = "保存できていなかったメモを、この端末から戻しました";
+      setDraftNotice(message);
+      announce(message);
+    }
+    setDraftConflicts(conflicts);
+  });
+  const storedDraftsHandled = useRef(false);
+  useEffect(() => {
+    // 開発中の Strict Mode では effect が2回動くので、1回だけ行う
+    if (storedDraftsHandled.current) return;
+    storedDraftsHandled.current = true;
+    handleStoredDrafts();
+  }, []);
+
+  function chooseDraft(conflict: MemoDraftConflict, choice: MemoDraftChoice) {
+    setDraftConflicts((current) =>
+      current.filter((c) => c.widgetId !== conflict.widgetId),
+    );
+    if (choice === "device") {
+      changeMemoBody(conflict.widgetId, conflict.draft.body);
+      announce("この端末で打ったメモを使います");
+    } else if (choice === "server") {
+      unsavedMemos.dropStored(conflict.widgetId);
+      announce("保存されているメモを使います");
+    }
+    // あとで決めるときは、下書きを残しておき、次に開いたときにもう一度聞く
   }
 
   // カレンダーの購読先とニュースのフィード（登録は結果を待ち、変更と削除は画面を先に変える）
@@ -783,6 +857,21 @@ export function Editor({ board, user }: Props) {
               <span className="text-xs text-ink-3">
                 {design.width}×{design.height}
               </span>
+              {draftNotice && (
+                <span className="ml-auto flex items-center gap-1.5 rounded-lg bg-accent/15 py-1 pr-1 pl-2.5 text-xs font-bold text-accent-ink">
+                  <StickyNote aria-hidden className="size-3.5 shrink-0" />
+                  {draftNotice}
+                  <button
+                    type="button"
+                    onClick={() => setDraftNotice(null)}
+                    aria-label="お知らせを閉じる"
+                    title="お知らせを閉じる"
+                    className="grid size-6 place-items-center rounded-md hover:bg-accent/20"
+                  >
+                    <X aria-hidden className="size-3.5" />
+                  </button>
+                </span>
+              )}
             </div>
 
             <div className="flex min-h-0 flex-1 rounded-2xl border border-line bg-surface p-6">
@@ -838,6 +927,17 @@ export function Editor({ board, user }: Props) {
           {announcement}
         </p>
       </div>
+
+      {/* 1件ずつ聞く。key を変えて、次の1件では新しいダイアログを開く */}
+      {draftConflicts[0] && (
+        <MemoDraftDialog
+          key={draftConflicts[0].widgetId}
+          conflict={draftConflicts[0]}
+          onChoose={(choice) => {
+            if (draftConflicts[0]) chooseDraft(draftConflicts[0], choice);
+          }}
+        />
+      )}
 
       {/* スマホでの編集は「余裕があれば」の機能なので、狭い画面では案内だけを出す */}
       <main className="grid min-h-dvh place-items-center p-8 text-center md:hidden">

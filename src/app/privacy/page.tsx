@@ -6,6 +6,7 @@ import {
   DocPage,
   DocSection,
 } from "@/components/doc-page";
+import { PRIVACY_REVISED_DATE } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "プライバシーポリシー",
@@ -16,6 +17,7 @@ export default function PrivacyPage() {
   return (
     <DocPage
       title="プライバシーポリシー"
+      revisedOn={PRIVACY_REVISED_DATE}
       lead={
         <p>
           Mado（以下「本サービス」）は、利用者の情報を次のとおり取り扱います。本サービスは、個人が開発・運営しています。
@@ -77,6 +79,9 @@ export default function PrivacyPage() {
           を使用します。アクセス解析や広告配信のための Cookie
           は使用しません。また、表示に関する設定や手続き中の一時的な状態を保持するため、利用者のブラウザのストレージ機能（localStorage
           等）を使用します。
+        </p>
+        <p>
+          編集中のメモの本文は、通信が切れたときなどに失われないよう、サーバーへの保存が完了するまでの間、利用者のブラウザ（localStorage）に一時的に保存します。保存が完了したとき、またはそのブラウザでログアウトもしくは退会をしたときに、ブラウザから削除します。
         </p>
       </DocSection>
 
