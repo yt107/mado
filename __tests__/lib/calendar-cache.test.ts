@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, test } from "vitest";
+
+import {
+  calendarDisplay,
+  clearCalendarCaches,
+  readCalendarCache,
+  saveCalendarCache,
+  updateCalendarCache,
+  type CalendarCache,
+} from "@/lib/calendar-cache";
+import type {
+  CalendarEvent,
+  CalendarEventsResponse,
+  CalendarSubscription,
+} from "@/lib/widgets/calendar";
+
+afterEach(() => {
+  localStorage.clear();
+});
+
+function event(subscriptionId: string, title: string): CalendarEvent {
+  return {
+    id: `${subscriptionId}:${title}`,
+    subscriptionId,
+    title,
+    start: "2026-12-04T01:00:00.000Z",
+    end: "2026-12-04T02:00:00.000Z",
+    allDay: false,
+  };
+}
+
+function subscription(
+  id: string,
+  lastFetchedAt: string | null,
+  lastError: string | null,
+): CalendarSubscription {
+  return { id, name: id, color: "blue", lastFetchedAt, lastError };
+}
+
+function response(
+  subscriptions: CalendarSubscription[],
+  events: CalendarEvent[],
+): CalendarEventsResponse {
+  return { subscriptions, events, googleCalendars: [] };
+}
+
+const earlier = "2026-12-03T00:40:00.000Z";
+const later = "2026-12-03T09:00:00.000Z";
+const nowIso = "2026-12-04T13:00:00.000Z";
+
+describe("端末に残す予定の読み書き", () => {
+  const cache: CalendarCache = {
+    work: { fetchedAt: earlier, events: [event("work", "定例")] },
+  };
+
+  test("ウィジェットごとに残し、読み戻せる", () => {
+    saveCalendarCache("widget_1", cache);
+    expect(readCalendarCache("widget_1")).toEqual(cache);
+    expect(readCalendarCache("widget_2")).toEqual({});
+  });
+
+  test("空になったら消す。壊れたものは読まずに消す", () => {
+    saveCalendarCache("widget_1", cache);
+    saveCalendarCache("widget_1", {});
+    expect(localStorage.getItem("mado:calendar-events:widget_1")).toBeNull();
+
+    localStorage.setItem("mado:calendar-events:widget_2", "{壊れた");
+    expect(readCalendarCache("widget_2")).toEqual({});
+    localStorage.setItem(
+      "mado:calendar-events:widget_3",
+      JSON.stringify({ work: { events: "形が違う" } }),
+    );
+    expect(readCalendarCache("widget_3")).toEqual({});
+    expect(localStorage.getItem("mado:calendar-events:widget_3")).toBeNull();
+  });
+
+  test("ログアウト・退会では、すべてのウィジェットの分を消し、ほかのものは残す", () => {
+    saveCalendarCache("widget_1", cache);
+    saveCalendarCache("widget_2", cache);
+    localStorage.setItem("mado:memo-draft:user_a:memo_1", "残る");
+    clearCalendarCaches();
+    expect(readCalendarCache("widget_1")).toEqual({});
+    expect(readCalendarCache("widget_2")).toEqual({});
+    expect(localStorage.getItem("mado:memo-draft:user_a:memo_1")).toBe("残る");
+  });
+});
+
+describe("サーバーの答えで、端末に残す予定を新しくする", () => {
+  test("読めたカレンダーは入れ替え、読めなかったカレンダーは前回の予定を残す。やめたものは消す", () => {
+    const cache: CalendarCache = {
+      work: { fetchedAt: earlier, events: [event("work", "古い定例")] },
+      gym: { fetchedAt: earlier, events: [event("gym", "ヨガ")] },
+      removed: { fetchedAt: earlier, events: [event("removed", "消した")] },
+    };
+    const next = updateCalendarCache(
+      cache,
+      response(
+        [
+          subscription("work", nowIso, null),
+          subscription("gym", earlier, "読み込めませんでした（429）"),
+        ],
+        [event("work", "新しい定例")],
+      ),
+    );
+    expect(next).toEqual({
+      work: { fetchedAt: nowIso, events: [event("work", "新しい定例")] },
+      gym: cache.gym,
+    });
+  });
+
+  test("読めたが予定がないカレンダーは、空の予定として残す", () => {
+    const next = updateCalendarCache(
+      { work: { fetchedAt: earlier, events: [event("work", "定例")] } },
+      response([subscription("work", nowIso, null)], []),
+    );
+    expect(next).toEqual({ work: { fetchedAt: nowIso, events: [] } });
+  });
+});
+
+describe("画面に出す予定", () => {
+  const cache: CalendarCache = {
+    work: { fetchedAt: later, events: [event("work", "前回の定例")] },
+    gym: { fetchedAt: earlier, events: [event("gym", "前回のヨガ")] },
+  };
+
+  test("読めたものはサーバーの予定、読めなかったものは前回の予定を出し、いちばん古い時点を返す", () => {
+    const display = calendarDisplay(
+      response(
+        [
+          subscription("work", later, "読み込めませんでした（429）"),
+          subscription("gym", earlier, "読み込めませんでした（429）"),
+          subscription("family", nowIso, null),
+        ],
+        [event("family", "誕生日")],
+      ),
+      cache,
+      ["work", "gym", "family"],
+      false,
+    );
+    expect(display.events.map((e) => e.title)).toEqual([
+      "前回の定例",
+      "前回のヨガ",
+      "誕生日",
+    ]);
+    expect(display.staleAt).toBe(earlier);
+    expect(display.missing).toBe(false);
+  });
+
+  test("読めず、端末にも残っていないカレンダーがあれば missing", () => {
+    const display = calendarDisplay(
+      response([subscription("new", null, "読み込めませんでした（429）")], []),
+      cache,
+      ["new"],
+      false,
+    );
+    expect(display).toEqual({ events: [], staleAt: null, missing: true });
+  });
+
+  test("読み終わるまでは、前回の予定を「失敗」とせずに出す", () => {
+    const display = calendarDisplay(null, cache, ["work"], false);
+    expect(display.events.map((e) => e.title)).toEqual(["前回の定例"]);
+    expect(display.staleAt).toBeNull();
+  });
+
+  test("API に届かなかったときは、前回の予定を出し、その時点を返す", () => {
+    const display = calendarDisplay(null, cache, ["work", "family"], true);
+    expect(display.events.map((e) => e.title)).toEqual(["前回の定例"]);
+    expect(display.staleAt).toBe(later);
+    expect(display.missing).toBe(true);
+  });
+
+  test("ボードにないカレンダー（消した直後）の予定は出さない", () => {
+    const display = calendarDisplay(null, cache, ["gym"], false);
+    expect(display.events.map((e) => e.title)).toEqual(["前回のヨガ"]);
+  });
+});

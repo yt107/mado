@@ -231,12 +231,33 @@ describe("CalendarView の並べ方", () => {
         data={{ subscriptions, events }}
         now={now}
         size={{ w: 2, h: 1 }}
-        state={{ data: null, error: "失敗", updatedAt: now, loading: false }}
+        state={{ error: "失敗", updatedAt: now, loading: false }}
       />,
     );
     expect(screen.getByText(/更新に失敗/)).toBeTruthy();
     expect(month()).not.toBeNull();
     expect(screen.getByText("チーム定例")).toBeTruthy();
+  });
+
+  test("前の日の予定を見せているときは、いつの時点かを日付も付けて出す", () => {
+    box = { width: 30, height: 12.5 };
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    yesterday.setHours(9, 40);
+    render(
+      <CalendarView
+        settings={readCalendarSettings({})}
+        data={{ subscriptions, events }}
+        now={now}
+        size={{ w: 2, h: 1 }}
+        state={{ error: "失敗", updatedAt: yesterday, loading: false }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        `更新に失敗・${yesterday.getMonth() + 1}/${yesterday.getDate()} 9:40 時点`,
+      ),
+    ).toBeTruthy();
   });
 
   test("カレンダーが未登録なら、月表示と、登録の案内を出す", () => {

@@ -1,0 +1,2 @@
+ALTER TABLE "calendar_subscriptions" ADD COLUMN "retry_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "calendar_subscriptions" ADD COLUMN "rate_limit_count" integer DEFAULT 0 NOT NULL;

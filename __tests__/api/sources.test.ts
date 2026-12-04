@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import app from "@/server/app";
 import { db } from "@/server/db";
 import { calendarSubscriptions, newsFeeds, users } from "@/server/db/schema";
-import { SafeFetchError } from "@/server/net/safe-fetch";
+import { SafeFetchError, safeFetch } from "@/server/net/safe-fetch";
 
 import { loginAs } from "../helpers/test-auth";
 
@@ -79,9 +79,14 @@ function rss(title: string, ...items: [string, string, string][]) {
     .join("")}</channel></rss>`;
 }
 
+// 読めなかったときのログ（Cloud Run に出す1行の JSON）を受け取る
+let warn: ReturnType<typeof vi.spyOn>;
+
 beforeEach(async () => {
   vi.stubEnv("ENCRYPTION_KEY", btoa("k".repeat(32)));
   pages.clear();
+  vi.mocked(safeFetch).mockClear();
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await db.insert(users).values([
     {
       id: userId,
@@ -107,6 +112,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  warn.mockRestore();
   await db.delete(users);
 });
 
@@ -363,6 +369,159 @@ describe("GET /api/widgets/:widgetId/calendar-events", () => {
     ]);
     // iCal の URL そのものは返さない
     expect(JSON.stringify(body)).not.toContain("private-secret");
+  });
+
+  describe("「多すぎる」と断られたとき", () => {
+    const tooMany = (retryAfter: string | null = null) =>
+      new SafeFetchError("http_error", "読み込めませんでした（429）", {
+        status: 429,
+        retryAfter,
+      });
+    const range = "from=2026-11-01&to=2026-12-05";
+
+    async function subscribe() {
+      pages.set(CALENDAR_URL, {
+        text: ics("仕事", [
+          "UID:1",
+          "SUMMARY:チーム定例",
+          "DTSTART:20261106T010000Z",
+          "DTEND:20261106T020000Z",
+        ]),
+      });
+      return (
+        await send(
+          "POST",
+          `/api/widgets/${byType.calendar!.id}/calendar-subscriptions`,
+          { url: CALENDAR_URL },
+        )
+      ).json() as Promise<{ id: string }>;
+    }
+
+    async function row() {
+      const [found] = await db
+        .select({
+          retryAt: calendarSubscriptions.retryAt,
+          rateLimitCount: calendarSubscriptions.rateLimitCount,
+          lastError: calendarSubscriptions.lastError,
+        })
+        .from(calendarSubscriptions);
+      return found!;
+    }
+
+    // 次に読みに行ってよい日時が、今から何分後か
+    async function waitMinutes() {
+      const { retryAt } = await row();
+      return Math.round((retryAt!.getTime() - Date.now()) / 60_000);
+    }
+
+    // 待つ時間を過ぎたことにする
+    async function passWait() {
+      await db
+        .update(calendarSubscriptions)
+        .set({ retryAt: new Date(Date.now() - 1000) });
+    }
+
+    const fetchCount = () => vi.mocked(safeFetch).mock.calls.length;
+
+    test("待つあいだは読みに行かずに理由を返し、待ったあとは読み直す", async () => {
+      const work = await subscribe();
+      pages.set(CALENDAR_URL, tooMany());
+
+      let body = await (await send("GET", eventsPath(range))).json();
+      expect(body.events).toEqual([]);
+      expect(body.subscriptions).toEqual([
+        expect.objectContaining({
+          id: work.id,
+          lastError: "読み込めませんでした（429）",
+        }),
+      ]);
+      expect(await waitMinutes()).toBe(30);
+      expect((await row()).rateLimitCount).toBe(1);
+
+      // 待つあいだは、何度開いても読みに行かない
+      const before = fetchCount();
+      body = await (await send("GET", eventsPath(range))).json();
+      expect(fetchCount()).toBe(before);
+      expect(body.subscriptions[0].lastError).toBe(
+        "読み込めませんでした（429）",
+      );
+
+      // 待ったあとに読めたら、予定を返し、待つ時間と回数を戻す
+      await passWait();
+      pages.set(CALENDAR_URL, {
+        text: ics("仕事", [
+          "UID:1",
+          "SUMMARY:チーム定例",
+          "DTSTART:20261106T010000Z",
+          "DTEND:20261106T020000Z",
+        ]),
+      });
+      body = await (await send("GET", eventsPath(range))).json();
+      expect(fetchCount()).toBe(before + 1);
+      expect(body.events.map((e: { title: string }) => e.title)).toEqual([
+        "チーム定例",
+      ]);
+      expect(await row()).toEqual({
+        retryAt: null,
+        rateLimitCount: 0,
+        lastError: null,
+      });
+    });
+
+    test("続けて断られるほど待つ時間を延ばし、Retry-After のほうが長ければ従う", async () => {
+      await subscribe();
+      pages.set(CALENDAR_URL, tooMany());
+      await send("GET", eventsPath(range));
+      expect(await waitMinutes()).toBe(30);
+
+      await passWait();
+      await send("GET", eventsPath(range));
+      expect(await waitMinutes()).toBe(60);
+
+      await passWait();
+      pages.set(CALENDAR_URL, tooMany("10800"));
+      await send("GET", eventsPath(range));
+      expect(await waitMinutes()).toBe(180);
+      expect((await row()).rateLimitCount).toBe(3);
+    });
+
+    test("時間切れなど、断られたのでなければ待たない", async () => {
+      await subscribe();
+      pages.set(
+        CALENDAR_URL,
+        new SafeFetchError("timeout", "時間内に応答がありません"),
+      );
+      await send("GET", eventsPath(range));
+      expect(await row()).toEqual({
+        retryAt: null,
+        rateLimitCount: 0,
+        lastError: "時間内に応答がありません",
+      });
+      const before = fetchCount();
+      await send("GET", eventsPath(range));
+      expect(fetchCount()).toBe(before + 1);
+    });
+
+    test("読めなかったことを、相手と状態コードだけログに残す（URL は残さない）", async () => {
+      const work = await subscribe();
+      pages.set(CALENDAR_URL, tooMany("120"));
+      await send("GET", eventsPath(range));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(JSON.parse(line)).toEqual({
+        severity: "WARNING",
+        message: "カレンダーを読み込めませんでした",
+        subscriptionId: work.id,
+        host: "calendar.example.com",
+        reason: "http_error",
+        status: 429,
+        retryAfter: "120",
+        retryAt: expect.any(String),
+        rateLimitCount: 1,
+      });
+      expect(line).not.toContain("private-secret");
+    });
   });
 
   test("期間が正しくなければ 400", async () => {

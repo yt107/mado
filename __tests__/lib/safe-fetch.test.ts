@@ -224,6 +224,23 @@ describe("safeFetch", () => {
     );
   });
 
+  test("429 なら、状態コードと Retry-After を持たせる（待つ時間を決めるため）", async () => {
+    dnsAnswers.v4.set("example.com", ["93.184.215.14"]);
+    fetchMock.mockResolvedValueOnce(
+      new Response("busy", { status: 429, headers: { "retry-after": "120" } }),
+    );
+    const error = await safeFetch("https://example.com/", options).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(SafeFetchError);
+    expect(error).toMatchObject({
+      reason: "http_error",
+      message: "読み込めませんでした（429）",
+      status: 429,
+      retryAfter: "120",
+    });
+  });
+
   test("XML の宣言の文字コード（Shift_JIS）で読む", async () => {
     dnsAnswers.v4.set("example.com", ["93.184.215.14"]);
     // 「天気」を Shift_JIS にしたもの

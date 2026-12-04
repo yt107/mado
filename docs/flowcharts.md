@@ -28,7 +28,7 @@ flowchart TD
   loggedIn -->|Yes| hasBoard{"ボードがあるか"}
   login --> hasBoard
   hasBoard -->|No| setup["初期設定（図3）"]
-  hasBoard -->|Yes| display["表示モードで、<br/>ボードを画面いっぱいに出す"]
+  hasBoard -->|Yes| display["表示モードで、<br/>ボードを画面いっぱいに出す<br/>（カレンダーの予定：図10）"]
   setup --> display
   display --> toEdit{"「編集に戻る」を<br/>押したか"}
   toEdit -->|No| keep["そのまま表示を続ける"]
@@ -36,7 +36,7 @@ flowchart TD
   edit --> work["ウィジェットを置き（図4）、設定する<br/>（メモ：図5、カレンダー：図7、ニュース：図8）"]
   work --> next{"次に何をするか"}
   next -->|表示モードへ| display
-  next -->|ログアウト| logout["ログアウトし、<br/>この端末のメモの下書きを消す"]
+  next -->|ログアウト| logout["ログアウトし、この端末の<br/>メモの下書きとカレンダーの予定を消す"]
   next -->|退会| withdraw["マイページで退会する（図9）"]
   keep --> finish("終了")
   logout --> finish
@@ -310,10 +310,45 @@ flowchart TD
   sameAccount -->|No| notDone["「退会していません」と表示する"]
   sameAccount -->|Yes| inTime{"再ログインから<br/>10分以内か"}
   inTime -->|No| notDone
-  inTime -->|Yes| delete["アカウントとすべてのデータを削除し、<br/>この端末のメモの下書きも消す"]
+  inTime -->|Yes| delete["アカウントとすべてのデータを削除し、<br/>この端末のメモの下書きと<br/>カレンダーの予定も消す"]
   delete --> bye["「退会しました」を表示する"]
   cancel --> finish("終了")
   back --> finish
   notDone --> finish
   bye --> finish
+```
+
+## 図10 カレンダーの予定の表示（No 19、24）
+
+```mermaid
+---
+title: 図10 カレンダーの予定の表示
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#ffffff"
+    primaryBorderColor: "#333333"
+    primaryTextColor: "#111111"
+    lineColor: "#333333"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    wrappingWidth: 400
+    rankSpacing: 40
+---
+flowchart TD
+  start("開始") --> time["カレンダーごとに、予定を読む<br/>（ボードを開いたときと、更新間隔ごと）"]
+  time --> waiting{"「多すぎる」と断られて、<br/>待っているあいだか"}
+  waiting -->|No| read["iCalのURLを読む"]
+  read --> ok{"読めたか"}
+  ok -->|Yes| show["予定を表示し、この端末に残す<br/>（前回の予定と入れ替える）"]
+  ok -->|No| limited{"「多すぎる」と<br/>断られたか"}
+  limited -->|Yes| setWait["次に読みに行く日時を決める<br/>（30分、1時間、2時間と延ばす）"]
+  limited -->|No| cached{"この端末に、<br/>前回の予定が残っているか"}
+  setWait --> cached
+  waiting -->|Yes| cached
+  cached -->|Yes| stale["前回の予定を表示し、<br/>「更新に失敗・12/3 9:40 時点」と添える"]
+  cached -->|No| error["「予定を読み込めませんでした」<br/>と表示する"]
+  show --> finish("終了")
+  stale --> finish
+  error --> finish
 ```

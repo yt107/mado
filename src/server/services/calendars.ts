@@ -18,7 +18,9 @@ import {
 import { db } from "../db";
 import { boards, calendarSubscriptions, widgets } from "../db/schema";
 import { decryptText, encryptText } from "../encryption";
-import { parsePublicUrl, safeFetch } from "../net/safe-fetch";
+import { logWarning } from "../log";
+import { isRateLimited, nextRetryAt } from "../net/rate-limit";
+import { parsePublicUrl, SafeFetchError, safeFetch } from "../net/safe-fetch";
 import { parseCalendar, readCalendarName } from "../sources/ical";
 import { isFetchFailure, toWidgetError } from "./fetch-errors";
 import {
@@ -185,7 +187,9 @@ export async function deleteCalendarSubscription(
 }
 
 // 登録したカレンダーを全部読み、from から to（端末の日付）までの予定を返す。
-// 端末の時間帯がどこでも入るよう、前後に1日ずつ広げて取り出す（今日かどうかは画面で決める）
+// 端末の時間帯がどこでも入るよう、前後に1日ずつ広げて取り出す（今日かどうかは画面で決める）。
+// 予定は DB に保存しない。読めなかったカレンダーは、画面が端末に残した前回の予定を見せる（docs/er.md）。
+// 「多すぎる」と断られたカレンダーは、決めた日時まで読みに行かない（../net/rate-limit.ts）
 export async function getCalendarEvents(
   userId: string,
   widgetId: string,
@@ -200,23 +204,28 @@ export async function getCalendarEvents(
     .select({
       ...subscriptionColumns,
       urlEncrypted: calendarSubscriptions.urlEncrypted,
+      retryAt: calendarSubscriptions.retryAt,
+      rateLimitCount: calendarSubscriptions.rateLimitCount,
     })
     .from(calendarSubscriptions)
     .where(eq(calendarSubscriptions.widgetId, widgetId))
     .orderBy(asc(calendarSubscriptions.createdAt));
 
+  const now = new Date();
   const rangeStart = new Date(Date.parse(`${from}T00:00:00Z`) - DAY_MS);
   const rangeEnd = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS);
 
-  // 読めなかったカレンダーは、理由を残して、ほかのカレンダーの予定だけを返す
+  // 読めなかったカレンダーは、理由を残して、ほかのカレンダーの予定だけを返す。
+  // 「多すぎる」と断られたときは、次に読みに行ってよい日時も残す
   async function markFailed(
     row: SubscriptionRow,
     lastError: string,
     google: GoogleCalendar | null = null,
+    retry: { retryAt: Date; rateLimitCount: number } | null = null,
   ) {
     await db
       .update(calendarSubscriptions)
-      .set({ lastError })
+      .set({ lastError, ...retry })
       .where(eq(calendarSubscriptions.id, row.id));
     return {
       subscription: toSubscription({ ...row, lastError }),
@@ -226,7 +235,7 @@ export async function getCalendarEvents(
   }
 
   const results = await Promise.all(
-    rows.map(async ({ urlEncrypted, ...row }) => {
+    rows.map(async ({ urlEncrypted, retryAt, rateLimitCount, ...row }) => {
       let url: string;
       try {
         url = await decryptText(urlEncrypted);
@@ -241,6 +250,16 @@ export async function getCalendarEvents(
         subscriptionId: row.id,
         account: googleCalendar.account,
       };
+      // 断られたあとの待つあいだは、読みに行かない（前に読めなかった理由を、そのまま返す。
+      // 画面は、理由があれば端末に残した前回の予定を見せるので、理由は必ず付ける）
+      if (retryAt && retryAt > now) {
+        const lastError = row.lastError ?? "読み込めませんでした";
+        return {
+          subscription: toSubscription({ ...row, lastError }),
+          events: [],
+          google,
+        };
+      }
       try {
         const res = await safeFetch(url, {
           maxBytes: ICAL_MAX_BYTES,
@@ -250,7 +269,7 @@ export async function getCalendarEvents(
         const status = { lastFetchedAt: new Date(), lastError: null };
         await db
           .update(calendarSubscriptions)
-          .set(status)
+          .set({ ...status, retryAt: null, rateLimitCount: 0 })
           .where(eq(calendarSubscriptions.id, row.id));
         const events: CalendarEvent[] = parsed.events.map((event) => ({
           id: `${row.id}:${event.uid}:${event.start}`,
@@ -267,7 +286,23 @@ export async function getCalendarEvents(
         };
       } catch (error) {
         if (!isFetchFailure(error)) throw error;
-        return markFailed(row, error.message, google);
+        const retry = isRateLimited(error)
+          ? {
+              retryAt: nextRetryAt(rateLimitCount + 1, error.retryAfter, now),
+              rateLimitCount: rateLimitCount + 1,
+            }
+          : null;
+        // あとで原因を調べられるよう、相手と状態コードをログに残す（URL は残さない）
+        logWarning("カレンダーを読み込めませんでした", {
+          subscriptionId: row.id,
+          host: new URL(url).hostname,
+          reason: error instanceof SafeFetchError ? error.reason : "parse",
+          status: error instanceof SafeFetchError ? error.status : null,
+          retryAfter: error instanceof SafeFetchError ? error.retryAfter : null,
+          retryAt: retry?.retryAt.toISOString() ?? null,
+          rateLimitCount: retry?.rateLimitCount ?? rateLimitCount,
+        });
+        return markFailed(row, error.message, google, retry);
       }
     }),
   );
