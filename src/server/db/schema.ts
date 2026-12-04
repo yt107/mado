@@ -160,6 +160,10 @@ export const calendarSubscriptions = pgTable(
     // 最後に読めた日時と、最後に読めなかったときの理由（「10:28 更新」「取得できません」の表示）
     lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }),
     lastError: text("last_error"),
+    // 相手に「多すぎる」（429）と断られたあと、次に読みに行ってよい日時と、続けて断られた回数。
+    // 待つあいだは読みに行かない。続けて断られるほど、待つ時間を延ばす
+    retryAt: timestamp("retry_at", { withTimezone: true }),
+    rateLimitCount: integer("rate_limit_count").notNull().default(0),
     ...timestamps,
   },
   (table) => [

@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarDays } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { api } from "@/lib/api-client";
 import { sampleCalendar } from "@/lib/board/sample-remote";
@@ -9,6 +9,13 @@ import type { BoardWidget } from "@/lib/board/schema";
 import { cx } from "@/lib/cx";
 import { useBoxSize } from "@/lib/hooks/use-box-size";
 import { useNow } from "@/lib/hooks/use-now";
+import {
+  calendarDisplay,
+  readCalendarCache,
+  saveCalendarCache,
+  updateCalendarCache,
+  type CalendarCache,
+} from "@/lib/calendar-cache";
 import { useRemoteData, type RemoteData } from "@/lib/hooks/use-remote-data";
 import {
   CALENDAR_COLORS,
@@ -81,11 +88,12 @@ export function CalendarWidget({
   );
 }
 
+// 予定を読み、読めたカレンダーの予定を端末に残す（読めなかったカレンダーは前回の予定を残したまま）
 async function loadEvents(
   widgetId: string,
   from: string,
   to: string,
-): Promise<CalendarEventsResponse> {
+): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
     query: { from, to },
@@ -93,7 +101,10 @@ async function loadEvents(
   if (!res.ok) {
     throw new Error("予定を読み込めませんでした");
   }
-  return res.json();
+  const response = await res.json();
+  const cache = updateCalendarCache(readCalendarCache(widgetId), response);
+  saveCalendarCache(widgetId, cache);
+  return { response, cache };
 }
 
 function LiveCalendar({
@@ -121,6 +132,33 @@ function LiveCalendar({
     () => loadEvents(widget.id, from, to),
     settings.refreshMinutes * 60_000,
   );
+  // 開いたときに端末に残っていた前回の予定（読み終わるまでと、API に届かなかったときに出す）
+  const [storedCache] = useState(() => readCalendarCache(widget.id));
+  const response = state.data?.response ?? null;
+  const display = calendarDisplay(
+    response,
+    state.data?.cache ?? storedCache,
+    subscriptions.map((s) => s.id),
+    state.error !== null && response === null,
+  );
+  // 「更新に失敗・○時点」の時点。前回の予定を見せているカレンダーがあるときと、
+  // API に届かず、前に読めた内容を見せているときに出す（古いほうの時点）
+  const staleTimes = [
+    display.staleAt ? new Date(display.staleAt) : null,
+    state.error ? state.updatedAt : null,
+  ].filter((time): time is Date => time !== null);
+  const staleAt = staleTimes.length
+    ? new Date(Math.min(...staleTimes.map((time) => time.getTime())))
+    : null;
+  const status: ViewStatus = {
+    // 前回の予定があれば、「読み込み中…」ではなく前回の予定を出しておく
+    loading: state.loading && display.events.length === 0,
+    error:
+      staleAt || display.missing || state.error
+        ? "予定を読み込めませんでした"
+        : null,
+    updatedAt: staleAt,
+  };
 
   if (subscriptions.length === 0) {
     return (
@@ -140,15 +178,15 @@ function LiveCalendar({
       // 予定も、ボードにある購読先のものだけを出す（消した購読先の予定が残らないように）
       data={{
         subscriptions,
-        events: eventsOfSubscriptions(state.data?.events ?? [], subscriptions),
+        events: eventsOfSubscriptions(display.events, subscriptions),
       }}
       now={now}
       size={size}
-      state={state}
+      state={status}
       openUrl={
         openLink
           ? googleCalendarOpenUrl(
-              state.data?.googleCalendars ?? [],
+              response?.googleCalendars ?? [],
               subscriptions,
             )
           : null
@@ -157,12 +195,15 @@ function LiveCalendar({
   );
 }
 
+// 読み込みの状態。読めなかったときの「更新に失敗・○時点」（updatedAt）と「予定を読み込めませんでした」に使う
+type ViewStatus = Pick<RemoteData<unknown>, "loading" | "error" | "updatedAt">;
+
 type ViewProps = {
   settings: CalendarSettings;
   data: Pick<CalendarEventsResponse, "subscriptions" | "events">;
   now: Date;
   size: Size;
-  state?: RemoteData<CalendarEventsResponse>;
+  state?: ViewStatus;
   empty?: string;
   // 押したときに開く URL（表示モードで、Google カレンダーを登録しているときだけ）
   openUrl?: string | null;
@@ -258,7 +299,9 @@ export function CalendarView({
           ) : (
             <span />
           )}
-          {state?.error && state.updatedAt && <RemoteStatus state={state} />}
+          {state?.error && state.updatedAt && (
+            <RemoteStatus state={state} now={now} />
+          )}
         </div>
       )}
       {state?.error && !state.updatedAt && (

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { authClient } from "@/lib/auth-client";
+import { clearCalendarCaches } from "@/lib/calendar-cache";
 import { clearMemoDrafts } from "@/lib/memo-drafts";
 
 type User = { name: string; email: string };
@@ -15,7 +16,7 @@ export function initialOf(user: User) {
 }
 
 // ログアウトして、ログインの画面へ移る。
-// この端末に残っているメモの下書きも消す（共用の端末で、次の人に見えないように）
+// この端末に残っているメモの下書きと、カレンダーの前回の予定も消す（共用の端末で、次の人に見えないように）
 export function useSignOut() {
   const router = useRouter();
   return () => {
@@ -23,6 +24,7 @@ export function useSignOut() {
       fetchOptions: {
         onSuccess: () => {
           clearMemoDrafts();
+          clearCalendarCaches();
           router.push("/login");
         },
       },

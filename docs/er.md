@@ -98,6 +98,8 @@ erDiagram
     text color "予定の色分け"
     timestamptz last_fetched_at "「10:28 更新」の表示に使う"
     text last_error "「取得できません」の表示に使う"
+    timestamptz retry_at "「多すぎる」と断られたあと、次に読みに行ってよい日時"
+    integer rate_limit_count "続けて断られた回数（待つ時間を延ばすのに使う）"
   }
   news_feeds {
     uuid id PK
@@ -171,6 +173,7 @@ Better Auth の標準のスキーマにない列は、`users.terms_accepted_at`�
 - ウィジェットを削除する操作はない。`widgets` のレコードは、ボードやユーザーを削除したときだけ一緒に消える（ON DELETE CASCADE）。中身を消したいときは、設定パネルで項目や購読先を1つずつ削除する
 - 配置の重なりや、グリッドからはみ出していないかは、APIのサービス層でチェックする
 - `todo_items` / `memos` / `calendar_subscriptions` / `news_feeds` は、種類が合うウィジェットにだけ紐づける（サービス層でチェックする）
+- `calendar_subscriptions`：読みに行った先から「多すぎる」（429）や「混み合っている」（503）と断られたら、`retry_at` まで読みに行かない。待つ時間は、続けて断られるほど延ばす（30分、1時間、2時間で止める）。相手が Retry-After でもっと長い時間を言ってきたら、そちらに従う（1日まで）。読めたら `retry_at` を NULL、`rate_limit_count` を 0 に戻す
 - `news_feeds.visible` が false のフィードは、登録したまま、ウィジェットに出さない（記事も読まない）。出すフィードは、`sort_order` の順に、ウィジェットの横のマスの数まで並べる（1マスに1列）。横のマスの数は表示先ごとに違うので、DBには持たない
 
 **ログインとアカウント**
@@ -198,6 +201,7 @@ Better Auth の標準のスキーマにない列は、`users.terms_accepted_at`�
 | 編集モードで最初に開く表示先 | 持たない。今の画面の大きさに合う表示先から開く |
 | テーマ（ダーク・ライト） | 持たない。端末の設定（`prefers-color-scheme`）に従う |
 | iCalの予定、RSSの記事 | 持たない。表示する端末が、更新間隔ごとに取得する |
+| 最後に読めたiCalの予定 | 端末のブラウザ（localStorage）。カレンダーを読めなかったときに、前回の予定を「更新に失敗・12/3 9:40 時点」と添えて見せる。ウィジェットごとに残し、次に読めたときに入れ替え、ログアウト・退会したときに消す |
 | 退会の手続きの途中であること（Googleでの再ログインのあいだ） | 端末のブラウザ（sessionStorage） |
 | お問い合わせ | 持たない。Google フォームで受け付ける（URL は `src/lib/site.ts`） |
 

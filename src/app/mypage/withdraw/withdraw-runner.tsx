@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { PRIMARY_ACTION, StatusPage } from "@/components/status-page";
 import { api } from "@/lib/api-client";
+import { clearCalendarCaches } from "@/lib/calendar-cache";
 import { clearMemoDrafts } from "@/lib/memo-drafts";
 import { takeWithdrawIntent } from "@/lib/withdraw-intent";
 
@@ -60,8 +61,9 @@ export function WithdrawRunner({ userId, email }: Props) {
     started.current = true;
     void withdraw(userId).then((result) => {
       if (result === "deleted") {
-        // この端末に残っているメモの下書きも消す
+        // この端末に残っているメモの下書きと、カレンダーの前回の予定も消す
         clearMemoDrafts();
+        clearCalendarCaches();
         router.replace("/goodbye");
       } else if (result === "signed-out") {
         router.replace("/login");

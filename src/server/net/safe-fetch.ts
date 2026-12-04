@@ -20,12 +20,26 @@ export type SafeFetchErrorReason =
   | "network";
 
 export class SafeFetchError extends Error {
+  // 相手が返した HTTP の状態コードと Retry-After（http_error のときだけ）。
+  // 429 のあと、どれだけ待ってから読み直すかを決めるのに使う
+  readonly status: number | null;
+  readonly retryAfter: string | null;
+
   constructor(
     readonly reason: SafeFetchErrorReason,
     message: string,
+    {
+      status = null,
+      retryAfter = null,
+    }: {
+      status?: number | null;
+      retryAfter?: string | null;
+    } = {},
   ) {
     super(message);
     this.name = "SafeFetchError";
+    this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -218,6 +232,7 @@ export async function safeFetch(
           res.status === 404
             ? "ページが見つかりません（404）"
             : `読み込めませんでした（${res.status}）`,
+          { status: res.status, retryAfter: res.headers.get("retry-after") },
         );
       }
       const bytes = await readLimited(res, maxBytes);
