@@ -10,6 +10,11 @@ next-env.d.ts
 
 # テストの結果
 coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+# E2E テストのログインした状態（テスト用の Cookie）
+/e2e/.auth/
 
 # ログ
 *.log

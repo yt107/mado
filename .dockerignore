@@ -8,8 +8,13 @@ next-env.d.ts
 
 # テスト（本番のイメージには不要）
 __tests__/
+e2e/
 coverage/
 vitest.config.*
+playwright.config.*
+test-results/
+playwright-report/
+blob-report/
 
 # 秘密の値（イメージに入れない）
 .env
