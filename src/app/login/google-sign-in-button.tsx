@@ -27,6 +27,9 @@ export function GoogleSignInButton({
       callbackURL: "/",
       // Google でキャンセルしたときなどは、ログインの画面に戻る
       errorCallbackURL: "/login",
+      // アカウントの選択画面を必ず出す。Mado からログアウトしても、ブラウザの Google には
+      // ログインしたままなので、出さないと同じアカウントで自動でログインし、切り替えられない
+      additionalParams: { prompt: "select_account" },
     });
     // うまくいけば Google の画面へ移る。失敗したときだけ、もう一度押せるようにする
     if (error) {

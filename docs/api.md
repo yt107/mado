@@ -19,6 +19,7 @@ Mado の API の一覧と、API 全体の決めごと。OpenAPI は今は書か�
 - ログインが必要ないのは、`/api/health` と `/api/auth/*` だけ。`/api/maintenance/*` は、ログインの代わりに合言葉（`CRON_SECRET`）で確かめる
 - ログインの期限（30日）を延ばすのは、`GET /api/auth/get-session` を呼んだときだけ。ほかの API と画面（Server Components）では延ばさない（Cookie を送り直せない場所で延ばすと、DB の期限だけが延びて Cookie が先に切れるため）
 - 利用規約への同意は、ログインの画面で「Google で続行」を押したときとみなし、登録のときに `users.terms_accepted_at` に日時を入れる（Better Auth の `databaseHooks`）。同意のための API はない
+- 「Google で続行」は、毎回 Google のアカウントの選択画面を出す（`prompt=select_account`）。Mado からログアウトしても、ブラウザの Google にはログインしたままなので、出さないと同じアカウントで自動でログインし、ほかのアカウントに切り替えられないため
 - 他人のデータを指定されたら 404 を返す。403 を返すと、そのデータがあることが分かってしまうため
 - データを変える API（POST、PUT、PATCH、DELETE）は、Hono の CSRF ミドルウェアで、リクエストの送り元（Origin）を確かめる
 
