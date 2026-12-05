@@ -19,7 +19,7 @@
 - API：Hono、Zod
 - DB：Supabase（PostgreSQL）、Drizzle ORM
 - 認証：Better Auth（Google ログイン）
-- テスト：Vitest
+- テスト：Vitest、Playwright（E2E）
 - 実行環境：Google Cloud Run（Docker）、GitHub Actions
 - 天気のデータ：[Open-Meteo](https://open-meteo.com/)
 
@@ -45,12 +45,27 @@ npm run dev
 
 ## コマンド
 
-| コマンド               | 内容                         |
-| ---------------------- | ---------------------------- |
-| `npm run dev`          | 開発用サーバーを起動する     |
-| `npm run build`        | 本番用にビルドする           |
-| `npm run lint`         | ESLint でチェックする        |
-| `npm run typecheck`    | 型をチェックする             |
-| `npm run format`       | Prettier で整形する          |
-| `npm run format:check` | 整形が必要なファイルを調べる |
-| `npm test`             | Vitest でテストを実行する    |
+| コマンド               | 内容                                           |
+| ---------------------- | ---------------------------------------------- |
+| `npm run dev`          | 開発用サーバーを起動する                       |
+| `npm run build`        | 本番用にビルドする                             |
+| `npm run lint`         | ESLint でチェックする                          |
+| `npm run typecheck`    | 型をチェックする                               |
+| `npm run format`       | Prettier で整形する                            |
+| `npm run format:check` | 整形が必要なファイルを調べる                   |
+| `npm test`             | Vitest でテストを実行する                      |
+| `npm run test:e2e`     | Playwright で E2E テストを実行する（下を参照） |
+
+## E2E テスト
+
+ビルドしたアプリをブラウザで動かして、主な流れ（ログイン画面、テンプレートでボードを作る、編集する、ToDo にチェックを付ける）を確かめます。DB は、自分の PC の Postgres の `mado_e2e` を使います。テストのたびに中身を消して作り直すので、ほかのデータは置かないでください（開発用や本番の DB には、つながないようにしてあります）。
+
+```bash
+brew install postgresql@17           # はじめの1回だけ（macOS の例）
+brew services start postgresql@17
+createdb mado_e2e                    # はじめの1回だけ
+npx playwright install chromium      # はじめの1回だけ
+npm run test:e2e
+```
+
+決まりの値では、パスワードなしで、PC のユーザー名でつなぎます（`postgres://localhost:5432/mado_e2e`）。ユーザー名やパスワードが要るときは、`E2E_DATABASE_URL` に URL を設定します（例：`postgres://postgres:postgres@localhost:5432/mado_e2e`）。

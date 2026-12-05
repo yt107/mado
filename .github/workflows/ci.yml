@@ -16,6 +16,21 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # E2E テスト用の DB。本番（Supabase）と同じ Postgres 17 を、このジョブのあいだだけ動かす
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mado_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: コードを取得する
         uses: actions/checkout@v7
@@ -48,6 +63,25 @@ jobs:
 
       - name: ビルドする
         run: npm run build
+
+      - name: E2E テスト用のブラウザを入れる
+        run: npx playwright install --with-deps chromium
+
+      # ビルドしたアプリを、上の Postgres につないで動かす（playwright.config.ts）
+      - name: E2E テストを実行する
+        id: e2e
+        run: npm run test:e2e
+        env:
+          E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mado_e2e
+
+      # E2E テストが失敗したときは、あとから見直せる記録（trace）を残す
+      - name: E2E テストの記録を残す
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results
+          path: test-results/
+          retention-days: 7
 
   deploy:
     needs: check

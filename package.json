@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest",
+    "test:e2e": "playwright test",
     "auth:check": "auth check schema --config src/server/auth.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate"
@@ -33,6 +34,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.17",
     "@next/env": "^16.4.6",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
