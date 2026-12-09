@@ -13,11 +13,13 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
 // drizzle-kit も読むファイルなので、@/ ではなく相対パスで読み込む
 import { DISPLAY_TARGETS } from "../../lib/board/display-targets";
+import { CALENDAR_SOURCES } from "../../lib/widgets/calendar";
 import { WIDGET_TYPES } from "../../lib/widgets/types";
 import { users } from "./auth-schema";
 
@@ -29,6 +31,9 @@ export const widgetType = pgEnum("widget_type", WIDGET_TYPES);
 
 // 表示先（er.md の display_target）。値の一覧は画面と共通
 export const displayTarget = pgEnum("display_target", DISPLAY_TARGETS);
+
+// カレンダーの読み方（iCal の URL／Google カレンダーの OAuth 連携）
+export const calendarSource = pgEnum("calendar_source", CALENDAR_SOURCES);
 
 // どのテーブルにも持たせる日時の列（er.md「図に載せていない列」）
 const timestamps = {
@@ -146,7 +151,8 @@ const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
 });
 
 // カレンダーの購読先（カレンダーのウィジェットにだけ付ける。docs/er.md）。
-// iCal の URL は、それだけで予定を読める鍵なので、暗号化して保存し、画面には返さない
+// iCal の URL は、それだけで予定を読める鍵なので、暗号化して保存し、画面には返さない。
+// Google カレンダー連携（source = 'google'）は、Google 側のカレンダー ID を持ち、OAuth トークンで読む
 export const calendarSubscriptions = pgTable(
   "calendar_subscriptions",
   {
@@ -154,8 +160,10 @@ export const calendarSubscriptions = pgTable(
     widgetId: uuid("widget_id")
       .notNull()
       .references(() => widgets.id, { onDelete: "cascade" }),
+    source: calendarSource("source").notNull().default("ical"),
     name: text("name").notNull(),
-    urlEncrypted: bytea("url_encrypted").notNull(),
+    urlEncrypted: bytea("url_encrypted"),
+    googleCalendarId: text("google_calendar_id"),
     color: text("color").notNull(),
     // 最後に読めた日時と、最後に読めなかったときの理由（「10:28 更新」「取得できません」の表示）
     lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }),
@@ -168,9 +176,17 @@ export const calendarSubscriptions = pgTable(
   },
   (table) => [
     index("calendar_subscriptions_widget_id_idx").on(table.widgetId),
+    // 同じ Google カレンダーは、1つのウィジェットに1回まで
+    uniqueIndex("calendar_subscriptions_widget_id_google_calendar_id_unique")
+      .on(table.widgetId, table.googleCalendarId)
+      .where(sql`${table.googleCalendarId} is not null`),
     check(
       "calendar_subscriptions_name_length_check",
       sql`char_length(${table.name}) between 1 and 50`,
+    ),
+    check(
+      "calendar_subscriptions_source_check",
+      sql`(${table.source} = 'ical' and ${table.urlEncrypted} is not null and ${table.googleCalendarId} is null) or (${table.source} = 'google' and ${table.urlEncrypted} is null and ${table.googleCalendarId} is not null)`,
     ),
   ],
 );

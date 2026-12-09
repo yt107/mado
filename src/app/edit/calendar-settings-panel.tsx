@@ -4,16 +4,20 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
+  CircleAlert,
   Ellipsis,
   ExternalLink,
   Info,
   Link,
   LoaderCircle,
   Plus,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
+import { api } from "@/lib/api-client";
+import { authClient } from "@/lib/auth-client";
 import { cx } from "@/lib/cx";
 import {
   CALENDAR_COLOR_KEYS,
@@ -21,10 +25,14 @@ import {
   CALENDAR_COLORS,
   CALENDAR_NAME_MAX,
   CALENDAR_SUBSCRIPTIONS_MAX,
+  GOOGLE_CALENDAR_SCOPES,
   readCalendarSettings,
+  readGoogleCalendar,
   type CalendarColor,
   type CalendarSettings,
   type CalendarSubscription,
+  type CreateCalendarSubscriptionInput,
+  type GoogleCalendarStatus,
 } from "@/lib/widgets/calendar";
 
 import {
@@ -40,9 +48,12 @@ type Props = {
   settings: Record<string, unknown>;
   subscriptions: CalendarSubscription[];
   sizeLabel: string;
+  userEmail: string;
+  linkError?: string | null;
+  onClearLinkError?: () => void;
   onSettingsChange: (settings: CalendarSettings) => void;
   // 登録できなかったときは、その理由を返す
-  onAdd: (url: string) => Promise<string | null>;
+  onAdd: (input: CreateCalendarSubscriptionInput) => Promise<string | null>;
   onUpdate: (
     subscriptionId: string,
     patch: { name?: string; color?: CalendarColor },
@@ -51,11 +62,26 @@ type Props = {
   onClose: () => void;
 };
 
+// Google カレンダー連携が失敗したときの案内文
+function linkErrorMessage(code: string, userEmail: string): string {
+  const normalized = code.toLowerCase();
+  if (normalized === "email_does_not_match") {
+    return `ログインしている Google アカウント（${userEmail}）と同じアカウントを選んでください`;
+  }
+  if (normalized === "access_denied") {
+    return "Google カレンダーの連携がキャンセルされました";
+  }
+  return "Google カレンダーとつなげませんでした。もう一度お試しください";
+}
+
 // カレンダーの設定（画面設計「ウィジェット設定（カレンダー）」）
 export function CalendarSettingsPanel({
   settings,
   subscriptions,
   sizeLabel,
+  userEmail,
+  linkError = null,
+  onClearLinkError,
   onSettingsChange,
   onAdd,
   onUpdate,
@@ -69,13 +95,14 @@ export function CalendarSettingsPanel({
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const full = subscriptions.length >= CALENDAR_SUBSCRIPTIONS_MAX;
+  const looksLikeGoogleIcal = readGoogleCalendar(url.trim()) !== null;
 
-  async function add() {
+  async function addIcal() {
     const value = url.trim();
     if (!value || adding) return;
     setAdding(true);
     setError(null);
-    const message = await onAdd(value);
+    const message = await onAdd({ source: "ical", url: value });
     setAdding(false);
     if (message) {
       setError(message);
@@ -116,9 +143,20 @@ export function CalendarSettingsPanel({
         )}
       </section>
 
+      <GoogleCalendarSection
+        userEmail={userEmail}
+        subscriptions={subscriptions}
+        full={full}
+        linkError={linkError}
+        onClearLinkError={onClearLinkError}
+        onAdd={(googleCalendarId) =>
+          onAdd({ source: "google", googleCalendarId })
+        }
+      />
+
       <section aria-labelledby={`${id}-add`}>
         <h3 id={`${id}-add`} className="mb-2 text-xs font-bold text-ink-2">
-          カレンダーを追加
+          iCal の URL で追加（Google 以外など）
         </h3>
         <div className="flex gap-2">
           <div className="relative min-w-0 flex-1">
@@ -142,7 +180,7 @@ export function CalendarSettingsPanel({
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !isComposing(event)) {
                   event.preventDefault();
-                  void add();
+                  void addIcal();
                 }
               }}
               className="h-10 w-full rounded-[10px] border border-line bg-card pr-3 pl-9 placeholder:text-ink-3"
@@ -150,7 +188,7 @@ export function CalendarSettingsPanel({
           </div>
           <button
             type="button"
-            onClick={() => void add()}
+            onClick={() => void addIcal()}
             disabled={full || adding || url.trim() === ""}
             className="flex h-10 shrink-0 items-center gap-1 rounded-[10px] border border-line bg-card px-3 font-bold hover:bg-raised disabled:opacity-50"
           >
@@ -162,6 +200,17 @@ export function CalendarSettingsPanel({
             追加
           </button>
         </div>
+        {looksLikeGoogleIcal && (
+          <p className="mt-2 flex gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-2 text-xs leading-relaxed text-ink-2">
+            <Info
+              aria-hidden
+              className="mt-0.5 size-3.5 shrink-0 text-accent-ink"
+            />
+            Google カレンダーは、上の「Google
+            カレンダー」から連携するとより安定して表示できます（このまま iCal
+            でも追加できます）。
+          </p>
+        )}
         <p
           id={`${id}-error`}
           role="alert"
@@ -174,7 +223,7 @@ export function CalendarSettingsPanel({
           className="mt-1 flex gap-1.5 text-xs leading-relaxed text-ink-3"
         >
           <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          Google カレンダーの「iCal 形式の非公開 URL」も使えます。URL
+          iCloud などの iCal URL に対応しています。URL
           は暗号化して保存し、あとから画面には出しません。
         </p>
         <GoogleCalendarGuide />
@@ -236,6 +285,309 @@ export function CalendarSettingsPanel({
   );
 }
 
+// Google カレンダー連携（OAuth）の一覧と「つなぐ」ボタン
+const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/permissions";
+
+type GoogleSectionState =
+  | { kind: "loading" }
+  | { kind: "ready"; data: GoogleCalendarStatus }
+  | { kind: "error"; message: string };
+
+function GoogleCalendarSection({
+  userEmail,
+  subscriptions,
+  full,
+  linkError,
+  onClearLinkError,
+  onAdd,
+}: {
+  userEmail: string;
+  subscriptions: CalendarSubscription[];
+  full: boolean;
+  linkError: string | null;
+  onClearLinkError?: () => void;
+  onAdd: (googleCalendarId: string) => Promise<string | null>;
+}) {
+  const id = useId();
+  const [state, setState] = useState<GoogleSectionState>({ kind: "loading" });
+  const [connecting, setConnecting] = useState(false);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setState({ kind: "loading" });
+    setActionError(null);
+    try {
+      const res = await api["google-calendar"].calendars.$get();
+      if (!res.ok) {
+        setState({
+          kind: "error",
+          message: "Google カレンダーの一覧を読み込めませんでした",
+        });
+        return;
+      }
+      const data = (await res.json()) as GoogleCalendarStatus;
+      setState({ kind: "ready", data });
+    } catch {
+      setState({
+        kind: "error",
+        message: "通信できませんでした。時間をおいてお試しください",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await api["google-calendar"].calendars.$get();
+        if (!active) return;
+        if (!res.ok) {
+          setState({
+            kind: "error",
+            message: "Google カレンダーの一覧を読み込めませんでした",
+          });
+          return;
+        }
+        const data = (await res.json()) as GoogleCalendarStatus;
+        if (active) setState({ kind: "ready", data });
+      } catch {
+        if (active) {
+          setState({
+            kind: "error",
+            message: "通信できませんでした。時間をおいてお試しください",
+          });
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function connect() {
+    if (connecting) return;
+    setConnecting(true);
+    setActionError(null);
+    onClearLinkError?.();
+    const { error } = await authClient.linkSocial({
+      provider: "google",
+      scopes: [...GOOGLE_CALENDAR_SCOPES],
+      callbackURL: "/edit?panel=calendar",
+      errorCallbackURL: "/edit?panel=calendar",
+      // access_type=offline と prompt=consent で、リフレッシュトークンを確実にもらう。
+      // login_hint で、ログイン中のアカウントを最初に選びやすくする
+      additionalParams: {
+        access_type: "offline",
+        prompt: "consent",
+        login_hint: userEmail,
+      },
+    });
+    if (error) {
+      setActionError(
+        "Google カレンダーの連携を始められませんでした。もう一度お試しください",
+      );
+      setConnecting(false);
+    }
+  }
+
+  async function addCalendar(googleCalendarId: string) {
+    if (addingId || full) return;
+    setAddingId(googleCalendarId);
+    setActionError(null);
+    const message = await onAdd(googleCalendarId);
+    setAddingId(null);
+    if (message) {
+      setActionError(message);
+    }
+  }
+
+  const registeredIds = new Set(
+    subscriptions
+      .filter((s) => s.source === "google" && s.googleCalendarId)
+      .map((s) => s.googleCalendarId),
+  );
+
+  return (
+    <section aria-labelledby={`${id}-google`}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 id={`${id}-google`} className="text-xs font-bold text-ink-2">
+          Google カレンダー
+        </h3>
+        {state.kind === "ready" && state.data.status === "connected" && (
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="flex items-center gap-1 rounded px-1 py-0.5 text-[0.6875rem] text-ink-3 hover:text-ink"
+          >
+            <RefreshCw aria-hidden className="size-3" />
+            更新
+          </button>
+        )}
+      </div>
+
+      {linkError && (
+        <p
+          role="alert"
+          className="mb-2.5 flex gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-xs leading-relaxed text-danger"
+        >
+          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          {linkErrorMessage(linkError, userEmail)}
+        </p>
+      )}
+
+      {state.kind === "loading" && (
+        <p className="flex items-center gap-2 rounded-lg border border-line bg-card px-3 py-2.5 text-xs text-ink-3">
+          <LoaderCircle aria-hidden className="size-3.5 animate-spin" />
+          連携の状態を確認しています…
+        </p>
+      )}
+
+      {state.kind === "error" && (
+        <div className="rounded-lg border border-line bg-card p-3 text-xs">
+          <p role="alert" className="text-danger">
+            {state.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-2 inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2"
+          >
+            <RefreshCw aria-hidden className="size-3" />
+            もう一度読み込む
+          </button>
+        </div>
+      )}
+
+      {state.kind === "ready" && state.data.status !== "connected" && (
+        <div className="flex flex-col gap-2">
+          {state.data.status === "missing_scopes" && (
+            <p
+              role="alert"
+              className="flex gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-xs leading-relaxed text-danger"
+            >
+              <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              カレンダーの一覧と予定の両方にチェックを入れて、もう一度つなぎ直してください。
+            </p>
+          )}
+          {state.data.status === "reauth_required" && (
+            <p
+              role="alert"
+              className="flex gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-xs leading-relaxed text-danger"
+            >
+              <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              Google
+              カレンダーの連携が切れました。もう一度つなぎ直してください。
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void connect()}
+            disabled={connecting}
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-card px-3 text-sm font-bold hover:bg-raised disabled:opacity-50"
+          >
+            {connecting ? (
+              <LoaderCircle aria-hidden className="size-4 animate-spin" />
+            ) : (
+              <CalendarDays aria-hidden className="size-4 text-[#e5534b]" />
+            )}
+            {state.data.status === "not_connected"
+              ? "Google カレンダーとつなぐ"
+              : "Google カレンダーをつなぎ直す"}
+          </button>
+          <p className="flex gap-1.5 text-xs leading-relaxed text-ink-3">
+            <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            予定の読み取りだけを行います。Google
+            の画面で「確認されていません」と出たときは、「詳細」→「Mado（安全ではないページ）に移動」から進めます。
+          </p>
+        </div>
+      )}
+
+      {state.kind === "ready" && state.data.status === "connected" && (
+        <div className="flex flex-col gap-2">
+          {state.data.calendars.length === 0 ? (
+            <p className="text-xs text-ink-3">
+              選べるカレンダーが見つかりませんでした
+            </p>
+          ) : (
+            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-line bg-card p-1.5">
+              {state.data.calendars.map((calendar) => {
+                const registered = registeredIds.has(calendar.id);
+                const busy = addingId === calendar.id;
+                return (
+                  <li
+                    key={calendar.id}
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-xs font-medium">
+                        {calendar.name}
+                      </span>
+                      {calendar.primary && (
+                        <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[0.625rem] text-ink-3">
+                          メイン
+                        </span>
+                      )}
+                    </div>
+                    {registered ? (
+                      <span className="flex shrink-0 items-center gap-1 text-[0.6875rem] text-ink-3">
+                        <Check aria-hidden className="size-3.5" />
+                        登録済み
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void addCalendar(calendar.id)}
+                        disabled={full || addingId !== null}
+                        className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-xs font-bold hover:bg-raised disabled:opacity-50"
+                      >
+                        {busy ? (
+                          <LoaderCircle
+                            aria-hidden
+                            className="size-3 animate-spin"
+                          />
+                        ) : (
+                          <Plus aria-hidden className="size-3" />
+                        )}
+                        追加
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {full && (
+            <p className="text-xs text-ink-3">
+              カレンダーは{CALENDAR_SUBSCRIPTIONS_MAX}個まで登録できます
+            </p>
+          )}
+          <p className="text-[0.6875rem] leading-relaxed text-ink-3">
+            連携の許可を取り消すときは、
+            <a
+              href={GOOGLE_PERMISSIONS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-ink-2 underline underline-offset-2 hover:text-ink"
+            >
+              Google アカウントの設定
+              <ExternalLink aria-hidden className="size-2.5" />
+              <span className="sr-only">（新しいタブで開く）</span>
+            </a>
+            から解除できます。
+          </p>
+        </div>
+      )}
+
+      {actionError && (
+        <p role="alert" className="mt-1.5 text-xs text-danger">
+          {actionError}
+        </p>
+      )}
+    </section>
+  );
+}
+
 // Google カレンダーの iCal の URL の取り方。ふだんは閉じておき、押すと開く。
 // 名前は Google のヘルプ（カレンダーをパソコン上のプログラムと同期する）に合わせる
 const GOOGLE_CALENDAR_HELP_URL =
@@ -249,7 +601,7 @@ function GoogleCalendarGuide() {
           aria-hidden
           className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
         />
-        Google カレンダーの URL の取り方
+        iCal の URL の取り方（Google カレンダーの例）
       </summary>
       <div className="flex flex-col gap-2.5 border-t border-line px-3 py-2.5 text-xs leading-relaxed text-ink-2">
         <ol className="flex list-decimal flex-col gap-1 pl-4">
@@ -318,7 +670,14 @@ function SubscriptionRow({
           style={{ backgroundColor: CALENDAR_COLORS[subscription.color] }}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{subscription.name}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="truncate font-medium">{subscription.name}</p>
+            {subscription.source === "google" && (
+              <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[0.625rem] text-ink-3">
+                Google
+              </span>
+            )}
+          </div>
           <p className="truncate text-[0.6875rem] text-ink-3">
             <FetchStatusText
               lastFetchedAt={subscription.lastFetchedAt}

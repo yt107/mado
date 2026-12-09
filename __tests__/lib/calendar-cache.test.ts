@@ -34,7 +34,15 @@ function subscription(
   lastFetchedAt: string | null,
   lastError: string | null,
 ): CalendarSubscription {
-  return { id, name: id, color: "blue", lastFetchedAt, lastError };
+  return {
+    id,
+    source: "ical",
+    googleCalendarId: null,
+    name: id,
+    color: "blue",
+    lastFetchedAt,
+    lastError,
+  };
 }
 
 function response(

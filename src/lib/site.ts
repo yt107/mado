@@ -9,5 +9,5 @@ export const CONTACT_FORM_URL: string | null =
 // 利用規約とプライバシーポリシーを定めた日
 export const POLICY_EFFECTIVE_DATE = "2026年11月21日";
 
-// プライバシーポリシーを改めた日（カレンダーの前回の予定を、ブラウザに残すようにした）
-export const PRIVACY_REVISED_DATE = "2026年12月5日";
+// プライバシーポリシーを改めた日（Google カレンダーの OAuth 連携を追加。リリース時に日付を見直す）
+export const PRIVACY_REVISED_DATE = "2026年12月8日";
