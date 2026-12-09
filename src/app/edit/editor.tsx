@@ -45,6 +45,7 @@ import type { Placement } from "@/lib/board/templates";
 import type {
   CalendarColor,
   CalendarSubscription,
+  CreateCalendarSubscriptionInput,
 } from "@/lib/widgets/calendar";
 import type { NewsFeed } from "@/lib/widgets/news";
 import { SETTINGS_SCHEMAS } from "@/lib/widgets/settings";
@@ -78,6 +79,9 @@ import { WidgetPalette, type PaletteStatus } from "./widget-palette";
 type Props = {
   board: BoardDetail;
   user: { id: string; name: string; email: string };
+  // Google カレンダー連携のあとに戻ってきたとき、カレンダーの設定パネルを開いた状態にする
+  initialPanel?: "calendar" | null;
+  calendarLinkError?: string | null;
 };
 
 type PaletteDrag = {
@@ -115,7 +119,12 @@ function subscribeResize(callback: () => void) {
 
 // 編集モード。操作するたびに、画面をすぐ変えてから保存する。
 // 通信できないときは、画面はそのままにして、つながったら送る。断られたら、サーバーの状態に戻す
-export function Editor({ board, user }: Props) {
+export function Editor({
+  board,
+  user,
+  initialPanel = null,
+  calendarLinkError = null,
+}: Props) {
   const router = useRouter();
   // 開いているあいだは、ログインの期限を延ばす（表示用の端末がログアウトしないように）
   useSessionKeepAlive();
@@ -131,9 +140,22 @@ export function Editor({ board, user }: Props) {
   const target = chosenTarget ?? autoTarget;
   const grid = GRIDS[target];
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [settingsId, setSettingsId] = useState<string | null>(null);
+  const initialWidgetId =
+    initialPanel === "calendar"
+      ? (board.widgets.find((w) => w.type === "calendar")?.id ?? null)
+      : null;
+  const [selectedId, setSelectedId] = useState<string | null>(initialWidgetId);
+  const [settingsId, setSettingsId] = useState<string | null>(initialWidgetId);
+  const [linkError, setLinkError] = useState<string | null>(calendarLinkError);
   const [collapsed, setCollapsed] = useState(false);
+
+  // Google カレンダー連携から戻ったときのクエリ（?panel=calendar&error=...）を消しておく
+  // （リロードしたときに、前のエラーがもう一度出ないように）
+  useEffect(() => {
+    if (initialPanel || calendarLinkError) {
+      window.history.replaceState(null, "", "/edit");
+    }
+  }, [initialPanel, calendarLinkError]);
   const [announcement, setAnnouncement] = useState("");
   const [paletteDrag, setPaletteDrag] = useState<PaletteDrag | null>(null);
   const paletteDragRef = useRef<PaletteDrag | null>(null);
@@ -450,12 +472,15 @@ export function Editor({ board, user }: Props) {
     );
   }
 
-  async function addCalendar(widgetId: string, url: string) {
+  async function addCalendar(
+    widgetId: string,
+    input: CreateCalendarSubscriptionInput,
+  ) {
     let res: Response;
     try {
       res = await api.widgets[":widgetId"]["calendar-subscriptions"].$post({
         param: { widgetId },
-        json: { url },
+        json: input,
       });
     } catch {
       return "通信できませんでした。時間をおいてお試しください";
@@ -748,15 +773,21 @@ export function Editor({ board, user }: Props) {
             settings={widget.settings}
             subscriptions={widget.calendarSubscriptions ?? []}
             sizeLabel={sizeLabel}
+            userEmail={user.email}
+            linkError={linkError}
+            onClearLinkError={() => setLinkError(null)}
             onSettingsChange={(settings) => updateSettings(widget.id, settings)}
-            onAdd={(url) => addCalendar(widget.id, url)}
+            onAdd={(input) => addCalendar(widget.id, input)}
             onUpdate={(subscriptionId, patch) =>
               updateCalendar(widget.id, subscriptionId, patch)
             }
             onDelete={(subscriptionId) =>
               deleteCalendar(widget.id, subscriptionId)
             }
-            onClose={closeSettings}
+            onClose={() => {
+              setLinkError(null);
+              closeSettings();
+            }}
           />
         );
       case "news":

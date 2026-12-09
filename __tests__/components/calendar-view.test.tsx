@@ -45,6 +45,8 @@ const openUrl =
 const subscriptions: CalendarSubscription[] = [
   {
     id: "work",
+    source: "ical",
+    googleCalendarId: null,
     name: "仕事",
     color: "blue",
     lastFetchedAt: null,

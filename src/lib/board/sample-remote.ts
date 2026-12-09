@@ -45,11 +45,13 @@ export function sampleForecast(now: Date): Forecast {
 
 const status = { lastFetchedAt: null, lastError: null };
 
+const icalSample = { source: "ical" as const, googleCalendarId: null };
+
 export const SAMPLE_SUBSCRIPTIONS: CalendarSubscription[] = [
-  { id: "work", name: "仕事", color: "blue", ...status },
-  { id: "family", name: "家族", color: "green", ...status },
-  { id: "lesson", name: "習いごと", color: "purple", ...status },
-  { id: "home", name: "暮らし", color: "orange", ...status },
+  { id: "work", name: "仕事", color: "blue", ...icalSample, ...status },
+  { id: "family", name: "家族", color: "green", ...icalSample, ...status },
+  { id: "lesson", name: "習いごと", color: "purple", ...icalSample, ...status },
+  { id: "home", name: "暮らし", color: "orange", ...icalSample, ...status },
 ];
 
 export function sampleCalendar(now: Date): CalendarEventsResponse {

@@ -11,6 +11,18 @@ export const CALENDAR_NAME_MAX = 50;
 // 一度に取り出せる期間（月表示の6週間が入る長さ）
 export const CALENDAR_RANGE_MAX_DAYS = 62;
 
+// カレンダーの読み方（iCal の URL／Google カレンダーの OAuth 連携）
+export const CALENDAR_SOURCES = ["ical", "google"] as const;
+export type CalendarSource = (typeof CALENDAR_SOURCES)[number];
+
+// Google カレンダーを OAuth で読むときに求める許可（どちらも読むだけ。いちばん狭いもの）
+export const GOOGLE_CALENDAR_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  "https://www.googleapis.com/auth/calendar.events.readonly",
+] as const;
+
+export const GOOGLE_CALENDAR_ID_MAX = 512;
+
 // 予定の色（購読先ごと）。登録した順に、まだ使っていない色を選ぶ
 export const CALENDAR_COLORS = {
   blue: "#5b8def",
@@ -57,9 +69,11 @@ export function readCalendarSettings(settings: unknown): CalendarSettings {
   return result.success ? result.data : calendarSettingsSchema.parse({});
 }
 
-// 購読先（URL は返さない。docs/api.md）
+// 購読先（iCal の URL は返さない。docs/api.md）
 export const calendarSubscriptionSchema = z.object({
   id: z.string(),
+  source: z.enum(CALENDAR_SOURCES),
+  googleCalendarId: z.string().nullable(),
   name: z.string(),
   color: z.enum(CALENDAR_COLOR_KEYS),
   lastFetchedAt: z.string().nullable(),
@@ -67,6 +81,39 @@ export const calendarSubscriptionSchema = z.object({
 });
 
 export type CalendarSubscription = z.infer<typeof calendarSubscriptionSchema>;
+
+// Google カレンダー連携の一覧に出す1件（GET /api/google-calendar/calendars）
+export const googleCalendarListItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  primary: z.boolean(),
+});
+
+export type GoogleCalendarListItem = z.infer<
+  typeof googleCalendarListItemSchema
+>;
+
+// Google カレンダー連携の状態と、選べるカレンダーの一覧
+export const googleCalendarStatusSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("not_connected"),
+    calendars: z.array(googleCalendarListItemSchema),
+  }),
+  z.object({
+    status: z.literal("missing_scopes"),
+    calendars: z.array(googleCalendarListItemSchema),
+  }),
+  z.object({
+    status: z.literal("reauth_required"),
+    calendars: z.array(googleCalendarListItemSchema),
+  }),
+  z.object({
+    status: z.literal("connected"),
+    calendars: z.array(googleCalendarListItemSchema),
+  }),
+]);
+
+export type GoogleCalendarStatus = z.infer<typeof googleCalendarStatusSchema>;
 
 export const calendarEventSchema = z.object({
   id: z.string(),
@@ -166,7 +213,27 @@ const urlInput = z
   .min(1, "URL を入力してください")
   .max(2048, "URL が長すぎます");
 
-export const createCalendarSubscriptionSchema = z.object({ url: urlInput });
+const googleCalendarIdInput = z
+  .string({ error: "カレンダーを選んでください" })
+  .trim()
+  .min(1, "カレンダーを選んでください")
+  .max(GOOGLE_CALENDAR_ID_MAX, "カレンダーの ID が長すぎます");
+
+// 購読先の登録。iCal の URL（source 省略も受け付ける）または Google カレンダーの ID
+export const createCalendarSubscriptionSchema = z.union([
+  z.object({
+    source: z.literal("google"),
+    googleCalendarId: googleCalendarIdInput,
+  }),
+  z.object({
+    source: z.literal("ical").optional(),
+    url: urlInput,
+  }),
+]);
+
+export type CreateCalendarSubscriptionInput = z.infer<
+  typeof createCalendarSubscriptionSchema
+>;
 
 export const calendarNameSchema = z
   .string({ error: "名前を入力してください" })

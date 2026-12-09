@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 // 編集モード（ウィジェットを置く・動かす・外す、設定を変える）
-export default function EditPage() {
+export default function EditPage({ searchParams }: PageProps<"/edit">) {
   return (
     // ログイン状態とボードはリクエストごとに読むので、Suspense の中に置く
     <Suspense
@@ -22,22 +22,34 @@ export default function EditPage() {
         </p>
       }
     >
-      <Edit />
+      <Edit searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Edit() {
+async function Edit({
+  searchParams,
+}: {
+  searchParams: PageProps<"/edit">["searchParams"];
+}) {
   // ログインしていなければログインの画面へ、ボードがまだなければテンプレートの選択へ移す
   const user = await verifySession();
   const board = await getMyBoard(user.id);
   if (!board) {
     redirect("/setup");
   }
+  const params = await searchParams;
+  const initialPanel = params.panel === "calendar" ? "calendar" : null;
+  const calendarLinkError =
+    typeof params.error === "string" && params.error !== ""
+      ? params.error
+      : null;
   return (
     <Editor
       board={board}
       user={{ id: user.id, name: user.name, email: user.email }}
+      initialPanel={initialPanel}
+      calendarLinkError={calendarLinkError}
     />
   );
 }
