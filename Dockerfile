@@ -3,7 +3,7 @@
 # ============================================
 # 1. 依存パッケージを入れる
 # ============================================
-FROM node:24.22.3-slim AS dependencies
+FROM node:24.23.0-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,7 +11,7 @@ RUN npm ci --no-audit --no-fund
 # ============================================
 # 2. ビルドする
 # ============================================
-FROM node:24.22.3-slim AS builder
+FROM node:24.23.0-slim AS builder
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
@@ -21,7 +21,7 @@ RUN npm run build
 # ============================================
 # 3. 動かす
 # ============================================
-FROM node:24.22.3-slim AS runner
+FROM node:24.23.0-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
