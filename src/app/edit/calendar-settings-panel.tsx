@@ -498,7 +498,7 @@ function GoogleCalendarSection({
           <p className="flex gap-1.5 text-xs leading-relaxed text-ink-3">
             <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             予定の読み取りだけを行います。Google
-            の画面で「確認されていません」と出たときは、「詳細」→「Mado（安全ではないページ）に移動」から進めます。
+            の画面で「確認されていません」と出たときは、「詳細」→「…（安全ではないページ）に移動」から進めます。
           </p>
         </div>
       )}
