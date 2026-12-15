@@ -124,7 +124,7 @@ const widgets = new Hono()
         : widgetErrorResponse(c, result.error);
     },
   )
-  // カレンダーの iCal の URL を登録する（一度読んで、読めたものだけ）
+  // カレンダーを登録する（iCal の URL または Google カレンダー連携）
   .post(
     "/:widgetId/calendar-subscriptions",
     zValidator("param", widgetParamSchema),
@@ -133,14 +133,14 @@ const widgets = new Hono()
       const result = await addCalendarSubscription(
         c.var.user.id,
         c.req.valid("param").widgetId,
-        c.req.valid("json").url,
+        c.req.valid("json"),
       );
       return result.ok
         ? c.json(result.value, 201)
         : widgetErrorResponse(c, result.error);
     },
   )
-  // 予定を取り出す（サーバーが iCal を読みに行く）
+  // 予定を取り出す（サーバーが iCal や Google Calendar API を読みに行く）
   .get(
     "/:widgetId/calendar-events",
     zValidator("param", widgetParamSchema),
@@ -149,6 +149,7 @@ const widgets = new Hono()
       const { from, to } = c.req.valid("query");
       const result = await getCalendarEvents(
         c.var.user.id,
+        c.var.user.email,
         c.req.valid("param").widgetId,
         from,
         to,

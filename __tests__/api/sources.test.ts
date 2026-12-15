@@ -6,6 +6,17 @@ import app from "@/server/app";
 import { db } from "@/server/db";
 import { calendarSubscriptions, newsFeeds, users } from "@/server/db/schema";
 import { SafeFetchError, safeFetch } from "@/server/net/safe-fetch";
+import {
+  getGoogleCalendarAccessToken,
+  type GoogleCalendarTokenResult,
+} from "@/server/services/google-calendar-auth";
+import {
+  fetchGoogleCalendarEntry,
+  fetchGoogleCalendarEvents,
+  fetchGoogleCalendarList,
+  GoogleCalendarApiError,
+  type GoogleCalendarParsedEvent,
+} from "@/server/sources/google-calendar";
 
 import { loginAs } from "../helpers/test-auth";
 
@@ -32,6 +43,56 @@ vi.mock("@/server/net/safe-fetch", async (importOriginal) => {
       }
       if (page instanceof Error) throw page;
       return { url, contentType: page.contentType ?? "", text: page.text };
+    }),
+  };
+});
+
+// Google カレンダー連携のトークン取得と API 呼び出しを差し替える
+const googleState = vi.hoisted(() => ({
+  token: { ok: false, status: "not_connected" } as GoogleCalendarTokenResult,
+  calendars: [] as { id: string; name: string; primary: boolean }[],
+  listError: null as Error | null,
+  entries: new Map<
+    string,
+    { id: string; name: string; primary: boolean } | Error
+  >(),
+  events: new Map<string, GoogleCalendarParsedEvent[] | Error>(),
+}));
+vi.mock("@/server/services/google-calendar-auth", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/server/services/google-calendar-auth")
+    >();
+  return {
+    ...actual,
+    getGoogleCalendarAccessToken: vi.fn(async () => googleState.token),
+  };
+});
+vi.mock("@/server/sources/google-calendar", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/server/sources/google-calendar")>();
+  return {
+    ...actual,
+    fetchGoogleCalendarList: vi.fn(async () => {
+      if (googleState.listError) throw googleState.listError;
+      return googleState.calendars;
+    }),
+    fetchGoogleCalendarEntry: vi.fn(async (_token: string, id: string) => {
+      const entry = googleState.entries.get(id);
+      if (!entry) {
+        throw new actual.GoogleCalendarApiError(
+          "not_found",
+          "カレンダーが見つかりません",
+          { status: 404 },
+        );
+      }
+      if (entry instanceof Error) throw entry;
+      return entry;
+    }),
+    fetchGoogleCalendarEvents: vi.fn(async (_token: string, id: string) => {
+      const result = googleState.events.get(id);
+      if (result instanceof Error) throw result;
+      return result ?? [];
     }),
   };
 });
@@ -86,6 +147,15 @@ beforeEach(async () => {
   vi.stubEnv("ENCRYPTION_KEY", btoa("k".repeat(32)));
   pages.clear();
   vi.mocked(safeFetch).mockClear();
+  googleState.token = { ok: false, status: "not_connected" };
+  googleState.calendars = [];
+  googleState.listError = null;
+  googleState.entries.clear();
+  googleState.events.clear();
+  vi.mocked(getGoogleCalendarAccessToken).mockClear();
+  vi.mocked(fetchGoogleCalendarList).mockClear();
+  vi.mocked(fetchGoogleCalendarEntry).mockClear();
+  vi.mocked(fetchGoogleCalendarEvents).mockClear();
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await db.insert(users).values([
     {
@@ -162,6 +232,8 @@ describe("カレンダーの購読先", () => {
     const created = await res.json();
     expect(created).toEqual({
       id: expect.any(String),
+      source: "ical",
+      googleCalendarId: null,
       name: "仕事",
       color: "blue",
       lastFetchedAt: expect.any(String),
@@ -171,7 +243,8 @@ describe("カレンダーの購読先", () => {
     const [row] = await db
       .select({ urlEncrypted: calendarSubscriptions.urlEncrypted })
       .from(calendarSubscriptions);
-    expect(new TextDecoder().decode(row!.urlEncrypted)).not.toContain(
+    expect(row!.urlEncrypted).toBeInstanceOf(Uint8Array);
+    expect(new TextDecoder().decode(row!.urlEncrypted!)).not.toContain(
       "private-secret",
     );
 
@@ -533,6 +606,284 @@ describe("GET /api/widgets/:widgetId/calendar-events", () => {
     ).toBe(400);
     expect((await send("GET", eventsPath("from=11/1&to=12/1"))).status).toBe(
       400,
+    );
+  });
+});
+
+describe("Google カレンダー連携（OAuth）", () => {
+  const subPath = () =>
+    `/api/widgets/${byType.calendar!.id}/calendar-subscriptions`;
+  const eventsPath = (query: string) =>
+    `/api/widgets/${byType.calendar!.id}/calendar-events?${query}`;
+  const range = "from=2026-11-01&to=2026-12-05";
+
+  test("GET /api/google-calendar/calendars はログイン必須で、連携状態と一覧を返す", async () => {
+    expect((await app.request("/api/google-calendar/calendars")).status).toBe(
+      401,
+    );
+
+    // 未連携
+    let res = await send("GET", "/api/google-calendar/calendars");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "not_connected",
+      calendars: [],
+    });
+
+    // スコープ不足
+    googleState.token = { ok: false, status: "missing_scopes" };
+    res = await send("GET", "/api/google-calendar/calendars");
+    expect(await res.json()).toEqual({
+      status: "missing_scopes",
+      calendars: [],
+    });
+
+    // 連携済み
+    googleState.token = { ok: true, accessToken: "secret-access-token" };
+    googleState.calendars = [
+      { id: "taro@example.com", name: "メイン", primary: true },
+      {
+        id: "ja.japanese#holiday@group.v.calendar.google.com",
+        name: "日本の祝日",
+        primary: false,
+      },
+    ];
+    res = await send("GET", "/api/google-calendar/calendars");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "connected",
+      calendars: googleState.calendars,
+    });
+
+    // Google API が 401（許可取り消し等）を返したら reauth_required にする
+    googleState.listError = new GoogleCalendarApiError(
+      "unauthorized",
+      "連携が切れました",
+      { status: 401 },
+    );
+    res = await send("GET", "/api/google-calendar/calendars");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "reauth_required",
+      calendars: [],
+    });
+
+    // 一時的な 500 等は 422
+    googleState.listError = new GoogleCalendarApiError(
+      "http_error",
+      "読み込めませんでした（500）",
+      { status: 500 },
+    );
+    res = await send("GET", "/api/google-calendar/calendars");
+    expect(res.status).toBe(422);
+  });
+
+  test("Google カレンダーを登録でき、重複は 409・未連携は 422", async () => {
+    // 未連携は 422
+    let res = await send("POST", subPath(), {
+      source: "google",
+      googleCalendarId: "taro@example.com",
+    });
+    expect(res.status).toBe(422);
+
+    // 連携済みで登録
+    googleState.token = { ok: true, accessToken: "secret-access-token" };
+    googleState.entries.set("taro@example.com", {
+      id: "taro@example.com",
+      name: "仕事",
+      primary: true,
+    });
+    res = await send("POST", subPath(), {
+      source: "google",
+      googleCalendarId: "taro@example.com",
+    });
+    expect(res.status).toBe(201);
+    const created = await res.json();
+    expect(created).toEqual({
+      id: expect.any(String),
+      source: "google",
+      googleCalendarId: "taro@example.com",
+      name: "仕事",
+      color: "blue",
+      lastFetchedAt: expect.any(String),
+      lastError: null,
+    });
+
+    const [row] = await db
+      .select({
+        source: calendarSubscriptions.source,
+        urlEncrypted: calendarSubscriptions.urlEncrypted,
+        googleCalendarId: calendarSubscriptions.googleCalendarId,
+      })
+      .from(calendarSubscriptions);
+    expect(row).toEqual({
+      source: "google",
+      urlEncrypted: null,
+      googleCalendarId: "taro@example.com",
+    });
+
+    // 同じ Google カレンダーの二重登録は 409
+    const duplicate = await send("POST", subPath(), {
+      source: "google",
+      googleCalendarId: "taro@example.com",
+    });
+    expect(duplicate.status).toBe(409);
+
+    // 存在しないカレンダー ID は 422
+    const missing = await send("POST", subPath(), {
+      source: "google",
+      googleCalendarId: "unknown@example.com",
+    });
+    expect(missing.status).toBe(422);
+  });
+
+  test("Google 連携と iCal の予定をまとめて返し、トークン取得は1回だけ呼ぶ", async () => {
+    googleState.token = { ok: true, accessToken: "secret-access-token" };
+    googleState.entries.set("taro@example.com", {
+      id: "taro@example.com",
+      name: "メイン",
+      primary: true,
+    });
+    googleState.entries.set("family@group.calendar.google.com", {
+      id: "family@group.calendar.google.com",
+      name: "家族",
+      primary: false,
+    });
+    pages.set(CALENDAR_URL, {
+      text: ics("外部iCal", [
+        "UID:ical-1",
+        "SUMMARY:iCalの予定",
+        "DTSTART:20261106T030000Z",
+        "DTEND:20261106T040000Z",
+      ]),
+    });
+
+    const g1 = await (
+      await send("POST", subPath(), {
+        source: "google",
+        googleCalendarId: "taro@example.com",
+      })
+    ).json();
+    const g2 = await (
+      await send("POST", subPath(), {
+        source: "google",
+        googleCalendarId: "family@group.calendar.google.com",
+      })
+    ).json();
+    const ic = await (
+      await send("POST", subPath(), { url: CALENDAR_URL })
+    ).json();
+
+    googleState.events.set("taro@example.com", [
+      {
+        uid: "g-1",
+        title: "Google定例",
+        start: "2026-11-06T01:00:00.000Z",
+        end: "2026-11-06T02:00:00.000Z",
+        allDay: false,
+      },
+    ]);
+    googleState.events.set("family@group.calendar.google.com", [
+      {
+        uid: "g-2",
+        title: "文化の日",
+        start: "2026-11-03",
+        end: "2026-11-04",
+        allDay: true,
+      },
+    ]);
+
+    vi.mocked(getGoogleCalendarAccessToken).mockClear();
+    const res = await send("GET", eventsPath(range));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    // 複数 Google カレンダーがあっても、トークン取得は1回だけ
+    expect(getGoogleCalendarAccessToken).toHaveBeenCalledTimes(1);
+    expect(body.events).toEqual([
+      {
+        id: `${g1.id}:g-1:2026-11-06T01:00:00.000Z`,
+        subscriptionId: g1.id,
+        title: "Google定例",
+        start: "2026-11-06T01:00:00.000Z",
+        end: "2026-11-06T02:00:00.000Z",
+        allDay: false,
+      },
+      {
+        id: `${g2.id}:g-2:2026-11-03`,
+        subscriptionId: g2.id,
+        title: "文化の日",
+        start: "2026-11-03",
+        end: "2026-11-04",
+        allDay: true,
+      },
+      {
+        id: `${ic.id}:ical-1:2026-11-06T03:00:00.000Z`,
+        subscriptionId: ic.id,
+        title: "iCalの予定",
+        start: "2026-11-06T03:00:00.000Z",
+        end: "2026-11-06T04:00:00.000Z",
+        allDay: false,
+      },
+    ]);
+    expect(body.googleCalendars).toEqual([
+      { subscriptionId: g1.id, account: "taro@example.com" },
+      { subscriptionId: g2.id, account: "taro@example.com" },
+    ]);
+  });
+
+  test("許可取消や 429 のときは理由を残し、ログにトークンやカレンダー ID を出さない", async () => {
+    googleState.token = { ok: true, accessToken: "secret-access-token" };
+    googleState.entries.set("secret-cal@group.calendar.google.com", {
+      id: "secret-cal@group.calendar.google.com",
+      name: "秘密カレンダー",
+      primary: false,
+    });
+    const created = await (
+      await send("POST", subPath(), {
+        source: "google",
+        googleCalendarId: "secret-cal@group.calendar.google.com",
+      })
+    ).json();
+
+    // 429 でバックオフに入る
+    googleState.events.set(
+      "secret-cal@group.calendar.google.com",
+      new GoogleCalendarApiError(
+        "rate_limited",
+        "読み込めませんでした（429）",
+        {
+          status: 429,
+          retryAfter: "120",
+        },
+      ),
+    );
+    const res = await send("GET", eventsPath(range));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.subscriptions[0].lastError).toBe("読み込めませんでした（429）");
+    expect(body.googleCalendars).toEqual([
+      { subscriptionId: created.id, account: "taro@example.com" },
+    ]);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String(warn.mock.calls[0]![0]);
+    expect(line).not.toContain("secret-access-token");
+    expect(line).not.toContain("secret-cal@group.calendar.google.com");
+
+    // 待つあいだは Google API を呼ばない
+    const before = vi.mocked(fetchGoogleCalendarEvents).mock.calls.length;
+    await send("GET", eventsPath(range));
+    expect(vi.mocked(fetchGoogleCalendarEvents).mock.calls.length).toBe(before);
+
+    // 待つ時間を過ぎたあとに連携切れ（reauth_required）になっていた場合
+    await db
+      .update(calendarSubscriptions)
+      .set({ retryAt: new Date(Date.now() - 1000) });
+    googleState.token = { ok: false, status: "reauth_required" };
+    const afterRevoke = await (await send("GET", eventsPath(range))).json();
+    expect(afterRevoke.subscriptions[0].lastError).toBe(
+      "Google カレンダーの連携が切れました。編集モードでつなぎ直してください",
     );
   });
 });

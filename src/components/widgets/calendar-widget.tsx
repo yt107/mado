@@ -167,7 +167,7 @@ function LiveCalendar({
         data={{ subscriptions: [], events: [] }}
         now={now}
         size={size}
-        empty="カレンダーが未登録です。編集モードで iCal の URL を登録してください"
+        empty="カレンダーが未登録です。編集モードでカレンダーを登録してください"
       />
     );
   }

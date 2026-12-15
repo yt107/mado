@@ -4,6 +4,7 @@ import { csrf } from "hono/csrf";
 import { auth } from "./auth";
 import boards from "./routes/boards";
 import calendarSubscriptions from "./routes/calendar-subscriptions";
+import googleCalendar from "./routes/google-calendar";
 import maintenance from "./routes/maintenance";
 import me from "./routes/me";
 import newsFeeds from "./routes/news-feeds";
@@ -25,6 +26,7 @@ const app = new Hono()
   .route("/widgets", widgets)
   .route("/todo-items", todoItems)
   .route("/calendar-subscriptions", calendarSubscriptions)
+  .route("/google-calendar", googleCalendar)
   .route("/news-feeds", newsFeeds);
 
 export type AppType = typeof app;

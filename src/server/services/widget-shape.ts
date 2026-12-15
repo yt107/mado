@@ -28,6 +28,8 @@ export const widgetWith = {
   calendarSubscriptions: {
     columns: {
       id: true,
+      source: true,
+      googleCalendarId: true,
       name: true,
       color: true,
       lastFetchedAt: true,
@@ -64,6 +66,8 @@ type WidgetRow = {
   memo: { body: string; updatedAt: Date } | null;
   calendarSubscriptions: ({
     id: string;
+    source: string;
+    googleCalendarId: string | null;
     name: string;
     color: string;
   } & FetchStatus)[];

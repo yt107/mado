@@ -43,6 +43,13 @@
       "when": 1796395493716,
       "tag": "0005_calendar_retry_at",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796729540259,
+      "tag": "0006_google_calendar_oauth",
+      "breakpoints": true
     }
   ]
 }

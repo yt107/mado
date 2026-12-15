@@ -6,12 +6,15 @@ import {
   CALENDAR_NAME_MAX,
   CALENDAR_SUBSCRIPTIONS_MAX,
   calendarSubscriptionSchema,
+  googleCalendarStatusSchema,
   readGoogleCalendar,
   type CalendarColor,
   type CalendarEvent,
   type CalendarEventsResponse,
   type CalendarSubscription,
+  type CreateCalendarSubscriptionInput,
   type GoogleCalendar,
+  type GoogleCalendarStatus,
   type updateCalendarSubscriptionSchema,
 } from "@/lib/widgets/calendar";
 
@@ -21,8 +24,18 @@ import { decryptText, encryptText } from "../encryption";
 import { logWarning } from "../log";
 import { isRateLimited, nextRetryAt } from "../net/rate-limit";
 import { parsePublicUrl, SafeFetchError, safeFetch } from "../net/safe-fetch";
+import {
+  fetchGoogleCalendarEntry,
+  fetchGoogleCalendarEvents,
+  fetchGoogleCalendarList,
+  GoogleCalendarApiError,
+} from "../sources/google-calendar";
 import { parseCalendar, readCalendarName } from "../sources/ical";
 import { isFetchFailure, toWidgetError } from "./fetch-errors";
+import {
+  getGoogleCalendarAccessToken,
+  type GoogleCalendarTokenResult,
+} from "./google-calendar-auth";
 import {
   fail,
   findOwnedWidget,
@@ -33,8 +46,8 @@ import {
   type Tx,
 } from "./widgets";
 
-// カレンダーの購読先（iCal の URL）の登録と、予定の取り出し。
-// URL は暗号化して保存し、画面には返さない（docs/api.md）
+// カレンダーの購読先（iCal の URL または Google カレンダー連携）の登録と、予定の取り出し。
+// iCal の URL は暗号化して保存し、画面には返さない（docs/api.md）
 
 // iCal の大きさの上限（何年分もの予定が入った Google カレンダーでも入る大きさ）
 const ICAL_MAX_BYTES = 5 * 1024 * 1024;
@@ -43,6 +56,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const subscriptionColumns = {
   id: calendarSubscriptions.id,
+  source: calendarSubscriptions.source,
+  googleCalendarId: calendarSubscriptions.googleCalendarId,
   name: calendarSubscriptions.name,
   color: calendarSubscriptions.color,
   lastFetchedAt: calendarSubscriptions.lastFetchedAt,
@@ -51,6 +66,8 @@ const subscriptionColumns = {
 
 type SubscriptionRow = {
   id: string;
+  source: "ical" | "google";
+  googleCalendarId: string | null;
   name: string;
   color: string;
   lastFetchedAt: Date | null;
@@ -73,8 +90,76 @@ function nextColor(used: string[]): CalendarColor {
   );
 }
 
-// iCal の URL を登録する。一度読んでみて、iCal として読めたものだけを登録する
+function googleAuthErrorMessage(
+  status: Extract<GoogleCalendarTokenResult, { ok: false }>["status"],
+) {
+  switch (status) {
+    case "not_connected":
+      return "Google カレンダーと連携していません。編集モードでつないでください";
+    case "missing_scopes":
+      return "Google カレンダーの許可が足りません。編集モードでつなぎ直してください";
+    case "reauth_required":
+      return "Google カレンダーの連携が切れました。編集モードでつなぎ直してください";
+  }
+}
+
+// ログイン中の人が選べる Google カレンダーの一覧を返す
+export async function listGoogleCalendars(
+  userId: string,
+): Promise<Result<GoogleCalendarStatus>> {
+  const token = await getGoogleCalendarAccessToken(userId);
+  if (!token.ok) {
+    return ok(
+      googleCalendarStatusSchema.parse({
+        status: token.status,
+        calendars: [],
+      }),
+    );
+  }
+  try {
+    const calendars = await fetchGoogleCalendarList(token.accessToken);
+    return ok(
+      googleCalendarStatusSchema.parse({ status: "connected", calendars }),
+    );
+  } catch (error) {
+    if (error instanceof GoogleCalendarApiError) {
+      if (error.reason === "unauthorized") {
+        return ok(
+          googleCalendarStatusSchema.parse({
+            status: "reauth_required",
+            calendars: [],
+          }),
+        );
+      }
+      logWarning("Google カレンダーの一覧を読み込めませんでした", {
+        userId,
+        reason: error.reason,
+        status: error.status,
+      });
+      return fail({ code: "fetch_failed", message: error.message });
+    }
+    throw error;
+  }
+}
+
+// カレンダーを登録する（iCal の URL または Google カレンダー連携）
 export async function addCalendarSubscription(
+  userId: string,
+  widgetId: string,
+  input: CreateCalendarSubscriptionInput,
+): Promise<Result<CalendarSubscription>> {
+  if (input.source === "google") {
+    return addGoogleCalendarSubscription(
+      userId,
+      widgetId,
+      input.googleCalendarId,
+    );
+  }
+  return addIcalSubscription(userId, widgetId, input.url);
+}
+
+// iCal の URL を登録する。一度読んでみて、iCal として読めたものだけを登録する
+async function addIcalSubscription(
   userId: string,
   widgetId: string,
   rawUrl: string,
@@ -117,8 +202,83 @@ export async function addCalendarSubscription(
       .insert(calendarSubscriptions)
       .values({
         widgetId,
+        source: "ical",
         name: (name ?? "カレンダー").slice(0, CALENDAR_NAME_MAX),
         urlEncrypted: encrypted,
+        googleCalendarId: null,
+        color: nextColor(existing.map((row) => row.color)),
+        lastFetchedAt: new Date(),
+      })
+      .returning(subscriptionColumns);
+    if (!created) throw new Error("カレンダーを登録できませんでした");
+    return ok(toSubscription(created));
+  });
+}
+
+// Google カレンダー連携で選んだカレンダーを登録する
+async function addGoogleCalendarSubscription(
+  userId: string,
+  widgetId: string,
+  googleCalendarId: string,
+): Promise<Result<CalendarSubscription>> {
+  const widget = await findOwnedWidget(userId, widgetId);
+  if (!widget) return fail({ code: "not_found" });
+  if (widget.type !== "calendar") return wrongType("calendar");
+
+  const token = await getGoogleCalendarAccessToken(userId);
+  if (!token.ok) {
+    return fail({
+      code: "fetch_failed",
+      message: googleAuthErrorMessage(token.status),
+    });
+  }
+
+  let name: string;
+  try {
+    const entry = await fetchGoogleCalendarEntry(
+      token.accessToken,
+      googleCalendarId,
+    );
+    name = entry.name;
+  } catch (error) {
+    if (error instanceof GoogleCalendarApiError) {
+      return fail({ code: "fetch_failed", message: error.message });
+    }
+    throw error;
+  }
+
+  return db.transaction(async (tx) => {
+    const locked = await lockOwnedWidget(tx, userId, widgetId);
+    if (!locked) return fail({ code: "not_found" });
+
+    const existing = await tx
+      .select({
+        color: calendarSubscriptions.color,
+        googleCalendarId: calendarSubscriptions.googleCalendarId,
+      })
+      .from(calendarSubscriptions)
+      .where(eq(calendarSubscriptions.widgetId, widgetId));
+
+    if (existing.some((row) => row.googleCalendarId === googleCalendarId)) {
+      return fail({
+        code: "duplicate",
+        message: "このカレンダーはすでに登録されています",
+      });
+    }
+    if (existing.length >= CALENDAR_SUBSCRIPTIONS_MAX) {
+      return fail({
+        code: "too_many",
+        message: `カレンダーは${CALENDAR_SUBSCRIPTIONS_MAX}個までです`,
+      });
+    }
+    const [created] = await tx
+      .insert(calendarSubscriptions)
+      .values({
+        widgetId,
+        source: "google",
+        name: name.slice(0, CALENDAR_NAME_MAX),
+        urlEncrypted: null,
+        googleCalendarId,
         color: nextColor(existing.map((row) => row.color)),
         lastFetchedAt: new Date(),
       })
@@ -192,6 +352,7 @@ export async function deleteCalendarSubscription(
 // 「多すぎる」と断られたカレンダーは、決めた日時まで読みに行かない（../net/rate-limit.ts）
 export async function getCalendarEvents(
   userId: string,
+  userEmail: string,
   widgetId: string,
   from: string,
   to: string,
@@ -215,6 +376,13 @@ export async function getCalendarEvents(
   const rangeStart = new Date(Date.parse(`${from}T00:00:00Z`) - DAY_MS);
   const rangeEnd = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS);
 
+  // Google カレンダー連携の購読先があるときだけ、トークンを1回だけ取る
+  // （複数カレンダーで同時にトークン更新が走ってぶつからないようにする）
+  const hasGoogle = rows.some((row) => row.source === "google");
+  const googleToken: GoogleCalendarTokenResult | null = hasGoogle
+    ? await getGoogleCalendarAccessToken(userId)
+    : null;
+
   // 読めなかったカレンダーは、理由を残して、ほかのカレンダーの予定だけを返す。
   // 「多すぎる」と断られたときは、次に読みに行ってよい日時も残す
   async function markFailed(
@@ -236,6 +404,89 @@ export async function getCalendarEvents(
 
   const results = await Promise.all(
     rows.map(async ({ urlEncrypted, retryAt, rateLimitCount, ...row }) => {
+      if (row.source === "google") {
+        // 予定を読めなくても、Google カレンダーはログイン中のアカウントで開ける
+        const google: GoogleCalendar = {
+          subscriptionId: row.id,
+          account: userEmail,
+        };
+        if (!row.googleCalendarId) {
+          return markFailed(
+            row,
+            "カレンダーの情報が見つかりません。登録し直してください",
+            google,
+          );
+        }
+        if (retryAt && retryAt > now) {
+          const lastError = row.lastError ?? "読み込めませんでした";
+          return {
+            subscription: toSubscription({ ...row, lastError }),
+            events: [],
+            google,
+          };
+        }
+        if (!googleToken || !googleToken.ok) {
+          return markFailed(
+            row,
+            googleAuthErrorMessage(googleToken?.status ?? "not_connected"),
+            google,
+          );
+        }
+        try {
+          const parsed = await fetchGoogleCalendarEvents(
+            googleToken.accessToken,
+            row.googleCalendarId,
+            rangeStart,
+            rangeEnd,
+          );
+          const status = { lastFetchedAt: new Date(), lastError: null };
+          await db
+            .update(calendarSubscriptions)
+            .set({ ...status, retryAt: null, rateLimitCount: 0 })
+            .where(eq(calendarSubscriptions.id, row.id));
+          const events: CalendarEvent[] = parsed.map((event) => ({
+            id: `${row.id}:${event.uid}:${event.start}`,
+            subscriptionId: row.id,
+            title: event.title,
+            start: event.start,
+            end: event.end,
+            allDay: event.allDay,
+          }));
+          return {
+            subscription: toSubscription({ ...row, ...status }),
+            events,
+            google,
+          };
+        } catch (error) {
+          if (!(error instanceof GoogleCalendarApiError)) throw error;
+          const retry =
+            error.reason === "rate_limited"
+              ? {
+                  retryAt: nextRetryAt(
+                    rateLimitCount + 1,
+                    error.retryAfter,
+                    now,
+                  ),
+                  rateLimitCount: rateLimitCount + 1,
+                }
+              : null;
+          // あとで原因を調べられるよう、理由と状態コードだけログに残す（ID やトークンは残さない）
+          logWarning("カレンダーを読み込めませんでした", {
+            subscriptionId: row.id,
+            source: "google",
+            reason: error.reason,
+            status: error.status,
+            retryAfter: error.retryAfter,
+            retryAt: retry?.retryAt.toISOString() ?? null,
+            rateLimitCount: retry?.rateLimitCount ?? rateLimitCount,
+          });
+          return markFailed(row, error.message, google, retry);
+        }
+      }
+
+      if (!urlEncrypted) {
+        return markFailed(row, "URL を読めません。登録し直してください");
+      }
       let url: string;
       try {
         url = await decryptText(urlEncrypted);

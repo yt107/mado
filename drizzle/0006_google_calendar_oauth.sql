@@ -1,0 +1,6 @@
+CREATE TYPE "public"."calendar_source" AS ENUM('ical', 'google');--> statement-breakpoint
+ALTER TABLE "calendar_subscriptions" ALTER COLUMN "url_encrypted" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "calendar_subscriptions" ADD COLUMN "source" "calendar_source" DEFAULT 'ical' NOT NULL;--> statement-breakpoint
+ALTER TABLE "calendar_subscriptions" ADD COLUMN "google_calendar_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "calendar_subscriptions_widget_id_google_calendar_id_unique" ON "calendar_subscriptions" USING btree ("widget_id","google_calendar_id") WHERE "calendar_subscriptions"."google_calendar_id" is not null;--> statement-breakpoint
+ALTER TABLE "calendar_subscriptions" ADD CONSTRAINT "calendar_subscriptions_source_check" CHECK (("calendar_subscriptions"."source" = 'ical' and "calendar_subscriptions"."url_encrypted" is not null and "calendar_subscriptions"."google_calendar_id" is null) or ("calendar_subscriptions"."source" = 'google' and "calendar_subscriptions"."url_encrypted" is null and "calendar_subscriptions"."google_calendar_id" is not null));
