@@ -115,6 +115,46 @@ export const googleCalendarStatusSchema = z.discriminatedUnion("status", [
 
 export type GoogleCalendarStatus = z.infer<typeof googleCalendarStatusSchema>;
 
+// Google カレンダー連携の直後に、表示するカレンダーを選ぶダイアログを出すか
+// （Google 連携の購読がまだ 0 件で、登録できる枠が残っているとき）
+export function shouldOfferGoogleCalendarPicker(
+  subscriptions: Pick<CalendarSubscription, "source">[],
+): boolean {
+  return (
+    subscriptions.length < CALENDAR_SUBSCRIPTIONS_MAX &&
+    !subscriptions.some((subscription) => subscription.source === "google")
+  );
+}
+
+// まだ登録していない Google カレンダー（連携できていなければ空）
+export function googleCalendarCandidates(
+  status: GoogleCalendarStatus,
+  subscriptions: Pick<CalendarSubscription, "source" | "googleCalendarId">[],
+): GoogleCalendarListItem[] {
+  if (status.status !== "connected") return [];
+  const registered = new Set(
+    subscriptions
+      .filter(
+        (subscription) =>
+          subscription.source === "google" &&
+          subscription.googleCalendarId !== null,
+      )
+      .map((subscription) => subscription.googleCalendarId),
+  );
+  return status.calendars.filter((calendar) => !registered.has(calendar.id));
+}
+
+// 最初にチェックを入れておくカレンダー（メインのカレンダー。残りの枠まで）
+export function initialGoogleCalendarSelection(
+  candidates: GoogleCalendarListItem[],
+  remaining: number,
+): string[] {
+  return candidates
+    .filter((calendar) => calendar.primary)
+    .slice(0, Math.max(0, remaining))
+    .map((calendar) => calendar.id);
+}
+
 export const calendarEventSchema = z.object({
   id: z.string(),
   subscriptionId: z.string(),

@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useState } from "react";
 
 import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
@@ -26,6 +26,7 @@ import {
   CALENDAR_NAME_MAX,
   CALENDAR_SUBSCRIPTIONS_MAX,
   GOOGLE_CALENDAR_SCOPES,
+  googleCalendarCandidates,
   readCalendarSettings,
   readGoogleCalendar,
   type CalendarColor,
@@ -36,6 +37,10 @@ import {
 } from "@/lib/widgets/calendar";
 
 import {
+  GoogleCalendarPickerDialog,
+  type CreateCalendarResult,
+} from "./google-calendar-picker-dialog";
+import {
   FetchStatusText,
   isComposing,
   PanelShell,
@@ -44,12 +49,23 @@ import {
   Switch,
 } from "./panel-parts";
 
+export type GoogleCalendarPickerOffer = {
+  // 今出してよいか（メモの下書きのダイアログが出ていない、編集の画面が見えている）
+  canOpen: boolean;
+  onCreate: (googleCalendarId: string) => Promise<CreateCalendarResult>;
+  onCreated: (created: CalendarSubscription[]) => void;
+  onSync?: () => Promise<CalendarSubscription[] | null>;
+  onOpened?: () => void;
+  onDone: () => void;
+};
+
 type Props = {
   settings: Record<string, unknown>;
   subscriptions: CalendarSubscription[];
   sizeLabel: string;
   userEmail: string;
   linkError?: string | null;
+  googlePicker?: GoogleCalendarPickerOffer | null;
   onClearLinkError?: () => void;
   onSettingsChange: (settings: CalendarSettings) => void;
   // 登録できなかったときは、その理由を返す
@@ -81,6 +97,7 @@ export function CalendarSettingsPanel({
   sizeLabel,
   userEmail,
   linkError = null,
+  googlePicker = null,
   onClearLinkError,
   onSettingsChange,
   onAdd,
@@ -148,6 +165,7 @@ export function CalendarSettingsPanel({
         subscriptions={subscriptions}
         full={full}
         linkError={linkError}
+        googlePicker={googlePicker}
         onClearLinkError={onClearLinkError}
         onAdd={(googleCalendarId) =>
           onAdd({ source: "google", googleCalendarId })
@@ -293,11 +311,44 @@ type GoogleSectionState =
   | { kind: "ready"; data: GoogleCalendarStatus }
   | { kind: "error"; message: string };
 
+// 開発時の Strict Mode などで同じ瞬間に重複して GET しないよう、進行中の1件だけ共有する
+let inflightGoogleCalendarStatus: Promise<GoogleSectionState> | null = null;
+
+function fetchGoogleCalendarStatus(): Promise<GoogleSectionState> {
+  if (inflightGoogleCalendarStatus) return inflightGoogleCalendarStatus;
+  const run = (async (): Promise<GoogleSectionState> => {
+    try {
+      const res = await api["google-calendar"].calendars.$get();
+      if (!res.ok) {
+        return {
+          kind: "error",
+          message: "Google カレンダーの一覧を読み込めませんでした",
+        };
+      }
+      const data = (await res.json()) as GoogleCalendarStatus;
+      return { kind: "ready", data };
+    } catch {
+      return {
+        kind: "error",
+        message: "通信できませんでした。時間をおいてお試しください",
+      };
+    }
+  })();
+  const tracked = run.finally(() => {
+    if (inflightGoogleCalendarStatus === tracked) {
+      inflightGoogleCalendarStatus = null;
+    }
+  });
+  inflightGoogleCalendarStatus = tracked;
+  return tracked;
+}
+
 function GoogleCalendarSection({
   userEmail,
   subscriptions,
   full,
   linkError,
+  googlePicker,
   onClearLinkError,
   onAdd,
 }: {
@@ -305,11 +356,13 @@ function GoogleCalendarSection({
   subscriptions: CalendarSubscription[];
   full: boolean;
   linkError: string | null;
+  googlePicker: GoogleCalendarPickerOffer | null;
   onClearLinkError?: () => void;
   onAdd: (googleCalendarId: string) => Promise<string | null>;
 }) {
   const id = useId();
   const [state, setState] = useState<GoogleSectionState>({ kind: "loading" });
+  const [pickerUnavailable, setPickerUnavailable] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -317,48 +370,28 @@ function GoogleCalendarSection({
   const load = useCallback(async () => {
     setState({ kind: "loading" });
     setActionError(null);
-    try {
-      const res = await api["google-calendar"].calendars.$get();
-      if (!res.ok) {
-        setState({
-          kind: "error",
-          message: "Google カレンダーの一覧を読み込めませんでした",
-        });
-        return;
-      }
-      const data = (await res.json()) as GoogleCalendarStatus;
-      setState({ kind: "ready", data });
-    } catch {
-      setState({
-        kind: "error",
-        message: "通信できませんでした。時間をおいてお試しください",
-      });
-    }
+    setState(await fetchGoogleCalendarStatus());
   }, []);
+
+  const reportInitialStatus = useEffectEvent((next: GoogleSectionState) => {
+    if (!googlePicker) return;
+    const pickable =
+      next.kind === "ready" &&
+      subscriptions.length < CALENDAR_SUBSCRIPTIONS_MAX &&
+      googleCalendarCandidates(next.data, subscriptions).length > 0;
+    if (!pickable) {
+      setPickerUnavailable(true);
+      googlePicker.onDone();
+    }
+  });
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      try {
-        const res = await api["google-calendar"].calendars.$get();
-        if (!active) return;
-        if (!res.ok) {
-          setState({
-            kind: "error",
-            message: "Google カレンダーの一覧を読み込めませんでした",
-          });
-          return;
-        }
-        const data = (await res.json()) as GoogleCalendarStatus;
-        if (active) setState({ kind: "ready", data });
-      } catch {
-        if (active) {
-          setState({
-            kind: "error",
-            message: "通信できませんでした。時間をおいてお試しください",
-          });
-        }
-      }
+      const next = await fetchGoogleCalendarStatus();
+      if (!active) return;
+      setState(next);
+      reportInitialStatus(next);
     })();
     return () => {
       active = false;
@@ -373,7 +406,7 @@ function GoogleCalendarSection({
     const { error } = await authClient.linkSocial({
       provider: "google",
       scopes: [...GOOGLE_CALENDAR_SCOPES],
-      callbackURL: "/edit?panel=calendar",
+      callbackURL: "/edit?panel=calendar&linked=google",
       errorCallbackURL: "/edit?panel=calendar",
       // access_type=offline と prompt=consent で、リフレッシュトークンを確実にもらう。
       // login_hint で、ログイン中のアカウントを最初に選びやすくする
@@ -584,6 +617,21 @@ function GoogleCalendarSection({
           {actionError}
         </p>
       )}
+
+      {googlePicker?.canOpen &&
+        !pickerUnavailable &&
+        state.kind !== "error" &&
+        !(state.kind === "ready" && state.data.status !== "connected") && (
+          <GoogleCalendarPickerDialog
+            calendars={state.kind === "ready" ? state.data.calendars : null}
+            subscriptions={subscriptions}
+            onCreate={googlePicker.onCreate}
+            onCreated={googlePicker.onCreated}
+            onSync={googlePicker.onSync}
+            onOpened={googlePicker.onOpened}
+            onDone={googlePicker.onDone}
+          />
+        )}
     </section>
   );
 }

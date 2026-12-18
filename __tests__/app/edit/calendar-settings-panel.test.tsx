@@ -1,7 +1,19 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { StrictMode } from "react";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 
-import { CalendarSettingsPanel } from "@/app/edit/calendar-settings-panel";
+import {
+  CalendarSettingsPanel,
+  type GoogleCalendarPickerOffer,
+} from "@/app/edit/calendar-settings-panel";
 import {
   GOOGLE_CALENDAR_SCOPES,
   type CalendarSubscription,
@@ -28,6 +40,22 @@ vi.mock("@/lib/auth-client", () => ({
   },
 }));
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+});
+
+afterAll(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -40,6 +68,7 @@ function okJson(data: GoogleCalendarStatus) {
 function renderPanel(options?: {
   subscriptions?: CalendarSubscription[];
   linkError?: string | null;
+  googlePicker?: GoogleCalendarPickerOffer | null;
   onAdd?: (input: CreateCalendarSubscriptionInput) => Promise<string | null>;
 }) {
   const onAdd =
@@ -47,21 +76,37 @@ function renderPanel(options?: {
     vi
       .fn<(input: CreateCalendarSubscriptionInput) => Promise<string | null>>()
       .mockResolvedValue(null);
-  render(
+  const onSettingsChange = vi.fn();
+  const onUpdate = vi.fn();
+  const onDelete = vi.fn();
+  const onClose = vi.fn();
+  const ui = (
+    override?: Partial<{ googlePicker: GoogleCalendarPickerOffer | null }>,
+  ) => (
     <CalendarSettingsPanel
       settings={{}}
       subscriptions={options?.subscriptions ?? []}
       sizeLabel="2×2"
       userEmail="taro@example.com"
       linkError={options?.linkError ?? null}
-      onSettingsChange={vi.fn()}
+      googlePicker={
+        override && "googlePicker" in override
+          ? override.googlePicker
+          : (options?.googlePicker ?? null)
+      }
+      onSettingsChange={onSettingsChange}
       onAdd={onAdd}
-      onUpdate={vi.fn()}
-      onDelete={vi.fn()}
-      onClose={vi.fn()}
-    />,
+      onUpdate={onUpdate}
+      onDelete={onDelete}
+      onClose={onClose}
+    />
   );
-  return { onAdd };
+  const rendered = render(ui());
+  return {
+    onAdd,
+    rerenderWithPicker: (googlePicker: GoogleCalendarPickerOffer | null) =>
+      rendered.rerender(ui({ googlePicker })),
+  };
 }
 
 describe("CalendarSettingsPanel（Google カレンダー連携）", () => {
@@ -81,7 +126,7 @@ describe("CalendarSettingsPanel（Google カレンダー連携）", () => {
     expect(mocks.linkSocial).toHaveBeenCalledWith({
       provider: "google",
       scopes: [...GOOGLE_CALENDAR_SCOPES],
-      callbackURL: "/edit?panel=calendar",
+      callbackURL: "/edit?panel=calendar&linked=google",
       errorCallbackURL: "/edit?panel=calendar",
       additionalParams: {
         access_type: "offline",
@@ -171,5 +216,164 @@ describe("CalendarSettingsPanel（Google カレンダー連携）", () => {
     expect(
       screen.getByText(/上の「Google カレンダー」から連携するとより安定/),
     ).toBeTruthy();
+  });
+
+  test("連携直後に googlePicker が有効なら一覧を1回だけ取得して選択ダイアログを出す", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue(
+      okJson({
+        status: "connected",
+        calendars: [
+          { id: "taro@example.com", name: "仕事", primary: true },
+          {
+            id: "holiday@group.v.calendar.google.com",
+            name: "日本の祝日",
+            primary: false,
+          },
+        ],
+      }),
+    );
+
+    const onDone = vi.fn();
+    renderPanel({
+      googlePicker: {
+        canOpen: true,
+        onCreate: vi.fn(),
+        onCreated: vi.fn(),
+        onDone,
+      },
+    });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("表示するカレンダーを選んでください");
+    expect(await screen.findByLabelText(/仕事/)).toBeTruthy();
+    expect(mocks.getGoogleCalendars).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  test("連携直後に missing_scopes だったときはダイアログを閉じてパネルの警告を見せる", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue(
+      okJson({ status: "missing_scopes", calendars: [] }),
+    );
+
+    const onDone = vi.fn();
+    renderPanel({
+      googlePicker: {
+        canOpen: true,
+        onCreate: vi.fn(),
+        onCreated: vi.fn(),
+        onDone,
+      },
+    });
+
+    expect(
+      await screen.findByText(/カレンダーの一覧と予定の両方にチェック/),
+    ).toBeTruthy();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("連携直後に一覧の取得が失敗したときはダイアログを閉じてエラーを出す", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue({ ok: false, status: 500 });
+
+    const onDone = vi.fn();
+    renderPanel({
+      googlePicker: {
+        canOpen: true,
+        onCreate: vi.fn(),
+        onCreated: vi.fn(),
+        onDone,
+      },
+    });
+
+    expect(
+      await screen.findByText("Google カレンダーの一覧を読み込めませんでした"),
+    ).toBeTruthy();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("連携直後に選べるカレンダーが 0 件のときはダイアログを閉じる", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue(
+      okJson({ status: "connected", calendars: [] }),
+    );
+
+    const onDone = vi.fn();
+    renderPanel({
+      googlePicker: {
+        canOpen: true,
+        onCreate: vi.fn(),
+        onCreated: vi.fn(),
+        onDone,
+      },
+    });
+
+    expect(
+      await screen.findByText("選べるカレンダーが見つかりませんでした"),
+    ).toBeTruthy();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("canOpen が false のあいだは開かず、true に変わると再取得せずに一覧つきで開く", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue(
+      okJson({
+        status: "connected",
+        calendars: [{ id: "taro@example.com", name: "仕事", primary: true }],
+      }),
+    );
+
+    const onDone = vi.fn();
+    const baseOffer: GoogleCalendarPickerOffer = {
+      canOpen: false,
+      onCreate: vi.fn(),
+      onCreated: vi.fn(),
+      onDone,
+    };
+    const { rerenderWithPicker } = renderPanel({ googlePicker: baseOffer });
+
+    // パネル側に一覧が表示された時点ではまだダイアログを開かず、onDone も呼ばない
+    expect(await screen.findByText("仕事")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onDone).not.toHaveBeenCalled();
+
+    rerenderWithPicker({ ...baseOffer, canOpen: true });
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("仕事");
+    expect(mocks.getGoogleCalendars).toHaveBeenCalledTimes(1);
+  });
+
+  test("StrictMode で二重マウントされても Google カレンダー一覧の GET は1回だけ送る", async () => {
+    mocks.getGoogleCalendars.mockResolvedValue(
+      okJson({
+        status: "connected",
+        calendars: [{ id: "taro@example.com", name: "仕事", primary: true }],
+      }),
+    );
+
+    render(
+      <StrictMode>
+        <CalendarSettingsPanel
+          settings={{}}
+          subscriptions={[]}
+          sizeLabel="2×2"
+          userEmail="taro@example.com"
+          googlePicker={{
+            canOpen: true,
+            onCreate: vi.fn(),
+            onCreated: vi.fn(),
+            onDone: vi.fn(),
+          }}
+          onSettingsChange={vi.fn()}
+          onAdd={vi.fn().mockResolvedValue(null)}
+          onUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StrictMode>,
+    );
+
+    expect(await screen.findByLabelText(/仕事/)).toBeTruthy();
+    expect(mocks.getGoogleCalendars).toHaveBeenCalledTimes(1);
   });
 });

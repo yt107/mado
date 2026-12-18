@@ -44,11 +44,16 @@ async function Edit({
     typeof params.error === "string" && params.error !== ""
       ? params.error
       : null;
+  const calendarLinked =
+    initialPanel === "calendar" &&
+    params.linked === "google" &&
+    calendarLinkError === null;
   return (
     <Editor
       board={board}
       user={{ id: user.id, name: user.name, email: user.email }}
       initialPanel={initialPanel}
+      calendarLinked={calendarLinked}
       calendarLinkError={calendarLinkError}
     />
   );

@@ -40,12 +40,17 @@ import {
 } from "@/lib/board/edit";
 import { clampSize, findFreeSpot } from "@/lib/board/layout";
 import type { BoardDetail, BoardWidget } from "@/lib/board/schema";
+import {
+  createBoardReloadGuard,
+  createPendingCalendarChanges,
+} from "@/lib/board/sync-guard";
 import { decideMemoDraft } from "@/lib/memo-drafts";
 import type { Placement } from "@/lib/board/templates";
-import type {
-  CalendarColor,
-  CalendarSubscription,
-  CreateCalendarSubscriptionInput,
+import {
+  shouldOfferGoogleCalendarPicker,
+  type CalendarColor,
+  type CalendarSubscription,
+  type CreateCalendarSubscriptionInput,
 } from "@/lib/widgets/calendar";
 import type { NewsFeed } from "@/lib/widgets/news";
 import { SETTINGS_SCHEMAS } from "@/lib/widgets/settings";
@@ -59,6 +64,7 @@ import { useSaveQueue } from "@/lib/hooks/use-save-queue";
 import { useSessionKeepAlive } from "@/lib/hooks/use-session-keep-alive";
 
 import { CalendarSettingsPanel } from "./calendar-settings-panel";
+import type { CreateCalendarResult } from "./google-calendar-picker-dialog";
 import { ClockSettingsPanel } from "./clock-settings-panel";
 import { CountdownSettingsPanel } from "./countdown-settings-panel";
 import { MemoSettingsPanel } from "./memo-settings-panel";
@@ -81,6 +87,7 @@ type Props = {
   user: { id: string; name: string; email: string };
   // Google カレンダー連携のあとに戻ってきたとき、カレンダーの設定パネルを開いた状態にする
   initialPanel?: "calendar" | null;
+  calendarLinked?: boolean;
   calendarLinkError?: string | null;
 };
 
@@ -117,12 +124,21 @@ function subscribeResize(callback: () => void) {
   return () => window.removeEventListener("resize", callback);
 }
 
+// Tailwind の md（48rem）と同じ境目。max-md:hidden の中にある編集画面が見えているか
+const EDIT_LAYOUT_QUERY = "(min-width: 48rem)";
+function subscribeEditLayout(callback: () => void) {
+  const mql = window.matchMedia(EDIT_LAYOUT_QUERY);
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
 // 編集モード。操作するたびに、画面をすぐ変えてから保存する。
 // 通信できないときは、画面はそのままにして、つながったら送る。断られたら、サーバーの状態に戻す
 export function Editor({
   board,
   user,
   initialPanel = null,
+  calendarLinked = false,
   calendarLinkError = null,
 }: Props) {
   const router = useRouter();
@@ -147,15 +163,33 @@ export function Editor({
   const [selectedId, setSelectedId] = useState<string | null>(initialWidgetId);
   const [settingsId, setSettingsId] = useState<string | null>(initialWidgetId);
   const [linkError, setLinkError] = useState<string | null>(calendarLinkError);
+  const [googlePickerPending, setGooglePickerPending] = useState(() => {
+    if (!calendarLinked) return false;
+    const calendar = board.widgets.find((w) => w.type === "calendar");
+    return calendar
+      ? shouldOfferGoogleCalendarPicker(calendar.calendarSubscriptions ?? [])
+      : false;
+  });
+  const [googlePickerOpened, setGooglePickerOpened] = useState(false);
+  const [boardSync] = useState(() => createBoardReloadGuard());
+  const [pendingCalendarChanges] = useState(() =>
+    createPendingCalendarChanges(),
+  );
   const [collapsed, setCollapsed] = useState(false);
 
-  // Google カレンダー連携から戻ったときのクエリ（?panel=calendar&error=...）を消しておく
-  // （リロードしたときに、前のエラーがもう一度出ないように）
+  const editLayoutVisible = useSyncExternalStore(
+    subscribeEditLayout,
+    () => window.matchMedia(EDIT_LAYOUT_QUERY).matches,
+    () => false,
+  );
+
+  // Google カレンダー連携から戻ったときのクエリ（?panel=calendar&linked=google / &error=...）を消しておく
+  // （リロードしたときに、前のダイアログやエラーがもう一度出ないように）
   useEffect(() => {
-    if (initialPanel || calendarLinkError) {
+    if (initialPanel || calendarLinked || calendarLinkError) {
       window.history.replaceState(null, "", "/edit");
     }
-  }, [initialPanel, calendarLinkError]);
+  }, [initialPanel, calendarLinked, calendarLinkError]);
   const [announcement, setAnnouncement] = useState("");
   const [paletteDrag, setPaletteDrag] = useState<PaletteDrag | null>(null);
   const paletteDragRef = useRef<PaletteDrag | null>(null);
@@ -169,21 +203,77 @@ export function Editor({
   const { applyTo: applyUnsavedMemos, hasAny: hasUnsavedMemos } = unsavedMemos;
   // 前に開いたときに保存できなかったメモのうち、ほかの端末でメモが変わっていたもの（どちらを使うか選んでもらう）
   const [draftConflicts, setDraftConflicts] = useState<MemoDraftConflict[]>([]);
+  const [draftsChecked, setDraftsChecked] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
 
   const loadServerState = useCallback(async () => {
     flush();
-    const res = await api.boards[":boardId"].$get({
-      param: { boardId: board.id },
-    });
-    if (res.status >= 500) {
-      // 通信できないときと同じように、あとでもう一度読む
-      throw new Error("ボードを読み直せませんでした");
+    for (;;) {
+      await boardSync.waitForIdle();
+      const token = boardSync.beginReload();
+      const res = await api.boards[":boardId"].$get({
+        param: { boardId: board.id },
+      });
+      if (res.status >= 500) {
+        // 通信できないときと同じように、あとでもう一度読む
+        throw new Error("ボードを読み直せませんでした");
+      }
+      if (!res.ok) return () => {};
+      const { widgets: saved } = await res.json();
+      if (!boardSync.canApplyReload(token)) {
+        // 読んでいるあいだに購読の登録などが走ったため、古いスナップショットは捨てて読み直す
+        continue;
+      }
+      return () => {
+        if (!boardSync.canApplyReload(token)) return;
+        pendingCalendarChanges.clear();
+        setWidgets(applyUnsavedMemos(saved));
+      };
     }
-    if (!res.ok) return () => {};
-    const { widgets: saved } = await res.json();
-    return () => setWidgets(applyUnsavedMemos(saved));
-  }, [board.id, flush, applyUnsavedMemos]);
+  }, [board.id, boardSync, pendingCalendarChanges, flush, applyUnsavedMemos]);
+
+  // 結果が不明なエラーや 409 のあとに、このカレンダーウィジェットの購読一覧だけをサーバーと同期する
+  // （ほかのウィジェットの保存待ち変更や、このウィジェットの送信待ち編集・削除を巻き戻さない）
+  const syncCalendarSubscriptions = useCallback(
+    async (widgetId: string): Promise<CalendarSubscription[] | null> => {
+      try {
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          await boardSync.waitForIdle();
+          const token = boardSync.beginReload();
+          const res = await api.boards[":boardId"].$get({
+            param: { boardId: board.id },
+          });
+          const status: number = res.status;
+          if (status === 401) {
+            router.push("/login");
+            return null;
+          }
+          if (!res.ok) return null;
+          const { widgets: saved } = await res.json();
+          if (!boardSync.canApplyReload(token)) {
+            continue;
+          }
+          const widget = saved.find((w) => w.id === widgetId);
+          if (!widget) return null;
+          const nextSubscriptions = pendingCalendarChanges.apply(
+            widget.calendarSubscriptions ?? [],
+          );
+          setWidgets((current) =>
+            current.map((w) =>
+              w.id === widgetId
+                ? { ...w, calendarSubscriptions: nextSubscriptions }
+                : w,
+            ),
+          );
+          return nextSubscriptions;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [board.id, boardSync, pendingCalendarChanges, router],
+  );
   const saver = useSaveQueue({
     onUnauthorized: useCallback(() => router.push("/login"), [router]),
     loadServerState,
@@ -242,10 +332,16 @@ export function Editor({
     );
   }
 
+  function clearGooglePicker() {
+    setGooglePickerPending(false);
+    setGooglePickerOpened(false);
+  }
+
   function removeFromTarget(widgetId: string) {
     setPlacementLocally(widgetId, null);
     setSelectedId(null);
     setSettingsId(null);
+    clearGooglePicker();
     const displayTarget = target;
     saver.run(() =>
       api.widgets[":widgetId"].placements[":displayTarget"].$delete({
@@ -439,6 +535,7 @@ export function Editor({
       announce(message);
     }
     setDraftConflicts(conflicts);
+    setDraftsChecked(true);
   });
   const storedDraftsHandled = useRef(false);
   useEffect(() => {
@@ -472,32 +569,101 @@ export function Editor({
     );
   }
 
+  // サーバーに登録するだけ（ボードの state は変えない）
+  async function createCalendar(
+    widgetId: string,
+    input: CreateCalendarSubscriptionInput,
+  ): Promise<CreateCalendarResult> {
+    boardSync.beginExternalMutation();
+    try {
+      let res: Response;
+      try {
+        res = await api.widgets[":widgetId"]["calendar-subscriptions"].$post({
+          param: { widgetId },
+          json: input,
+        });
+      } catch {
+        return {
+          ok: false,
+          message: "通信できませんでした。時間をおいてお試しください",
+          stopRemaining: true,
+          needsSync: true,
+        };
+      }
+      if (res.status === 401) {
+        router.push("/login");
+        return {
+          ok: false,
+          message: "ログインし直してください",
+          stopRemaining: true,
+        };
+      }
+      if (!res.ok) {
+        return {
+          ok: false,
+          message: await errorMessageOf(res, "登録できませんでした"),
+          // そのカレンダーだけの問題（409 すでに登録済み、422 読めない）なら、次のカレンダーの登録は続ける
+          stopRemaining: res.status !== 409 && res.status !== 422,
+          // 409（すでに登録済み）・400（他端末で上限到達など）・5xx（DB 登録後に中継エラーの可能性）は再同期する
+          needsSync:
+            res.status === 409 || res.status === 400 || res.status >= 500,
+        };
+      }
+      try {
+        return {
+          ok: true,
+          subscription: (await res.json()) as CalendarSubscription,
+        };
+      } catch {
+        return {
+          ok: false,
+          message:
+            "登録結果の確認に失敗しました。最新の状態を読み込んで確認してください",
+          stopRemaining: true,
+          needsSync: true,
+        };
+      }
+    } finally {
+      boardSync.endExternalMutation();
+    }
+  }
+
+  // 登録できた購読先をまとめてボードに反映する（予定の読み直しが1回で済む）
+  function appendCalendars(widgetId: string, created: CalendarSubscription[]) {
+    if (created.length === 0) return;
+    boardSync.markExternalMutation();
+    updateWidget(widgetId, (w) => {
+      const current = w.calendarSubscriptions ?? [];
+      const ids = new Set(current.map((s) => s.id));
+      return {
+        ...w,
+        calendarSubscriptions: [
+          ...current,
+          ...created.filter((s) => !ids.has(s.id)),
+        ],
+      };
+    });
+    const [first] = created;
+    announce(
+      created.length === 1 && first
+        ? `「${first.name}」を登録しました`
+        : `${created.length}件のカレンダーを登録しました`,
+    );
+  }
+
   async function addCalendar(
     widgetId: string,
     input: CreateCalendarSubscriptionInput,
   ) {
-    let res: Response;
-    try {
-      res = await api.widgets[":widgetId"]["calendar-subscriptions"].$post({
-        param: { widgetId },
-        json: input,
-      });
-    } catch {
-      return "通信できませんでした。時間をおいてお試しください";
+    clearGooglePicker();
+    const result = await createCalendar(widgetId, input);
+    if (!result.ok) {
+      if (result.needsSync) {
+        void syncCalendarSubscriptions(widgetId);
+      }
+      return result.message;
     }
-    if (res.status === 401) {
-      router.push("/login");
-      return "ログインし直してください";
-    }
-    if (!res.ok) {
-      return errorMessageOf(res, "登録できませんでした");
-    }
-    const created = (await res.json()) as CalendarSubscription;
-    updateWidget(widgetId, (w) => ({
-      ...w,
-      calendarSubscriptions: [...(w.calendarSubscriptions ?? []), created],
-    }));
-    announce(`「${created.name}」を登録しました`);
+    appendCalendars(widgetId, [result.subscription]);
     return null;
   }
 
@@ -506,21 +672,34 @@ export function Editor({
     subscriptionId: string,
     patch: { name?: string; color?: CalendarColor },
   ) {
+    const seq = pendingCalendarChanges.recordPatch(subscriptionId, patch);
+    boardSync.markExternalMutation();
     updateWidget(widgetId, (w) => ({
       ...w,
       calendarSubscriptions: (w.calendarSubscriptions ?? []).map((s) =>
         s.id === subscriptionId ? { ...s, ...patch } : s,
       ),
     }));
-    saver.run(() =>
-      api["calendar-subscriptions"][":subscriptionId"].$patch({
-        param: { subscriptionId },
-        json: patch,
-      }),
-    );
+    saver.run(async () => {
+      const res = await api["calendar-subscriptions"][":subscriptionId"].$patch(
+        {
+          param: { subscriptionId },
+          json: patch,
+        },
+      );
+      const status: number = res.status;
+      if (res.ok || (status >= 400 && status < 500 && status !== 429)) {
+        boardSync.markExternalMutation();
+        pendingCalendarChanges.settlePatch(subscriptionId, seq);
+      }
+      return res;
+    });
   }
 
   function deleteCalendar(widgetId: string, subscriptionId: string) {
+    clearGooglePicker();
+    const seq = pendingCalendarChanges.recordDelete(subscriptionId);
+    boardSync.markExternalMutation();
     const name = widgets
       .find((w) => w.id === widgetId)
       ?.calendarSubscriptions?.find((s) => s.id === subscriptionId)?.name;
@@ -530,11 +709,19 @@ export function Editor({
         (s) => s.id !== subscriptionId,
       ),
     }));
-    saver.run(() =>
-      api["calendar-subscriptions"][":subscriptionId"].$delete({
+    saver.run(async () => {
+      const res = await api["calendar-subscriptions"][
+        ":subscriptionId"
+      ].$delete({
         param: { subscriptionId },
-      }),
-    );
+      });
+      const status: number = res.status;
+      if (res.ok || (status >= 400 && status < 500 && status !== 429)) {
+        boardSync.markExternalMutation();
+        pendingCalendarChanges.settleDelete(subscriptionId, seq);
+      }
+      return res;
+    });
     announce(`「${name ?? "カレンダー"}」の登録をやめました`);
   }
 
@@ -693,6 +880,7 @@ export function Editor({
   function closeSettings() {
     saves.flush();
     setSettingsId(null);
+    clearGooglePicker();
   }
 
   // 設定パネルを開いたまま別のウィジェットを選んだら、そのウィジェットのパネルに切り替える。
@@ -706,6 +894,7 @@ export function Editor({
     if (!settingsId || widgetId === settingsId) return;
     const widget = widgets.find((w) => w.id === widgetId);
     saves.flush();
+    clearGooglePicker();
     setSettingsId(widget && SETTINGS_SCHEMAS[widget.type] ? widgetId : null);
   }
 
@@ -767,14 +956,36 @@ export function Editor({
             onClose={closeSettings}
           />
         );
-      case "calendar":
+      case "calendar": {
+        const calendarSubscriptions = widget.calendarSubscriptions ?? [];
         return (
           <CalendarSettingsPanel
             settings={widget.settings}
-            subscriptions={widget.calendarSubscriptions ?? []}
+            subscriptions={calendarSubscriptions}
             sizeLabel={sizeLabel}
             userEmail={user.email}
             linkError={linkError}
+            googlePicker={
+              googlePickerPending
+                ? {
+                    canOpen:
+                      draftsChecked &&
+                      draftConflicts.length === 0 &&
+                      editLayoutVisible &&
+                      (googlePickerOpened ||
+                        shouldOfferGoogleCalendarPicker(calendarSubscriptions)),
+                    onCreate: (googleCalendarId) =>
+                      createCalendar(widget.id, {
+                        source: "google",
+                        googleCalendarId,
+                      }),
+                    onCreated: (created) => appendCalendars(widget.id, created),
+                    onSync: () => syncCalendarSubscriptions(widget.id),
+                    onOpened: () => setGooglePickerOpened(true),
+                    onDone: clearGooglePicker,
+                  }
+                : null
+            }
             onClearLinkError={() => setLinkError(null)}
             onSettingsChange={(settings) => updateSettings(widget.id, settings)}
             onAdd={(input) => addCalendar(widget.id, input)}
@@ -790,6 +1001,7 @@ export function Editor({
             }}
           />
         );
+      }
       case "news":
         return (
           <NewsSettingsPanel
