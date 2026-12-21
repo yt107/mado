@@ -749,7 +749,9 @@ export function Editor({
         // サーバーでは消えているので、同じように除く
         removeFromCalendarCache(widgetId, subscriptionId);
       }
-      return res;
+      // 404（応答を受け取れずに送り直したら、すでに消えていた）は、
+      // 消すという操作の結果になっているので、保存は成功として扱う
+      return res.status === 404 ? { ok: true, status: res.status } : res;
     });
     announce(`「${name ?? "カレンダー"}」の登録をやめました`);
   }

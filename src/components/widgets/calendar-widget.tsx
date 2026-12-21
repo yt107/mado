@@ -12,6 +12,7 @@ import { useNow } from "@/lib/hooks/use-now";
 import {
   calendarDisplay,
   readCalendarCache,
+  removedSubscriptionIds,
   saveCalendarCache,
   updateCalendarCache,
   type CalendarCache,
@@ -125,6 +126,11 @@ async function loadEvents(
     response,
     registeredIds,
   );
+  // 消した購読は書き戻さない。消す前に始まったこの読み込みの応答には
+  // その購読が入っていることがあるが、サーバーではもう消えている
+  for (const id of removedSubscriptionIds(widgetId)) {
+    delete cache[id];
+  }
   saveCalendarCache(widgetId, cache);
   return { response, cache };
 }

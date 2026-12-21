@@ -126,6 +126,10 @@ export function calendarDisplay(
       );
       continue;
     }
+    // 読み終わった応答にない購読は、サーバーで非表示（または削除）になっている。
+    // 表示モードでは読む購読を明示しないので、応答にないことはサーバーの最新の状態。
+    // 端末に残った前回の予定で補うと、非表示にしたはずの予定が出てしまう
+    if (response && !status) continue;
     const cached = cache[id];
     const notRead = status ? status.lastError !== null : failed;
     if (cached) {
@@ -140,6 +144,11 @@ export function calendarDisplay(
   return { events, staleAt, missing };
 }
 
+// この画面で消した購読（ウィジェットごと）。消した購読は登録し直しても別の ID になるので、
+// 覚えておいて、消す前に始まった古い読み込みが予定を書き戻さないようにする。
+// 画面を開き直すと消えるが、書き戻しは同じ画面の途中の読み込みからしか起きない
+const removedSubscriptions = new Map<string, Set<string>>();
+
 /**
  * 購読をひとつ消したとき、その予定をキャッシュから除く。
  * ぜんぶ非表示にしてから消すと予定の読み直しが走らないため、
@@ -150,9 +159,17 @@ export function removeFromCalendarCache(
   subscriptionId: string,
 ): void {
   if (typeof window === "undefined") return;
+  const removed = removedSubscriptions.get(widgetId) ?? new Set<string>();
+  removed.add(subscriptionId);
+  removedSubscriptions.set(widgetId, removed);
   const cache = readCalendarCache(widgetId);
   if (!(subscriptionId in cache)) return;
   const next = { ...cache };
   delete next[subscriptionId];
   saveCalendarCache(widgetId, next);
+}
+
+/** この画面で消した購読。予定のキャッシュを書く前に除く（古い読み込みの書き戻しを防ぐ） */
+export function removedSubscriptionIds(widgetId: string): ReadonlySet<string> {
+  return removedSubscriptions.get(widgetId) ?? new Set();
 }
