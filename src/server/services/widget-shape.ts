@@ -32,6 +32,7 @@ export const widgetWith = {
       googleCalendarId: true,
       name: true,
       color: true,
+      visible: true,
       lastFetchedAt: true,
       lastError: true,
     },
@@ -70,6 +71,7 @@ type WidgetRow = {
     googleCalendarId: string | null;
     name: string;
     color: string;
+    visible: boolean;
   } & FetchStatus)[];
   newsFeeds: ({
     id: string;

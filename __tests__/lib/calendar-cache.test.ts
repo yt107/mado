@@ -4,6 +4,8 @@ import {
   calendarDisplay,
   clearCalendarCaches,
   readCalendarCache,
+  removeFromCalendarCache,
+  removedSubscriptionIds,
   saveCalendarCache,
   updateCalendarCache,
   type CalendarCache,
@@ -40,6 +42,7 @@ function subscription(
     googleCalendarId: null,
     name: id,
     color: "blue",
+    visible: true,
     lastFetchedAt,
     lastError,
   };
@@ -82,6 +85,30 @@ describe("端末に残す予定の読み書き", () => {
     expect(localStorage.getItem("mado:calendar-events:widget_3")).toBeNull();
   });
 
+  test("消した購読は覚えておき、古い読み込みの書き戻しを防げる", () => {
+    removeFromCalendarCache("widget_1", "work");
+    expect(removedSubscriptionIds("widget_1").has("work")).toBe(true);
+    expect(removedSubscriptionIds("widget_1").has("gym")).toBe(false);
+    expect(removedSubscriptionIds("widget_2").size).toBe(0);
+  });
+
+  test("購読をひとつ消すと、その予定だけを除き、ほかは残す", () => {
+    saveCalendarCache("widget_1", {
+      work: { fetchedAt: earlier, events: [event("work", "定例")] },
+      gym: { fetchedAt: earlier, events: [event("gym", "ヨガ")] },
+    });
+    removeFromCalendarCache("widget_1", "work");
+    expect(readCalendarCache("widget_1")).toEqual({
+      gym: { fetchedAt: earlier, events: [event("gym", "ヨガ")] },
+    });
+    // 最後のひとつを消したら、キャッシュごと消える
+    removeFromCalendarCache("widget_1", "gym");
+    expect(localStorage.getItem("mado:calendar-events:widget_1")).toBeNull();
+    // 入っていない購読や、存在しないウィジェットを消しても何も起きない
+    removeFromCalendarCache("widget_1", "work");
+    removeFromCalendarCache("widget_2", "work");
+  });
+
   test("ログアウト・退会では、すべてのウィジェットの分を消し、ほかのものは残す", () => {
     saveCalendarCache("widget_1", cache);
     saveCalendarCache("widget_2", cache);
@@ -109,6 +136,7 @@ describe("サーバーの答えで、端末に残す予定を新しくする", (
         ],
         [event("work", "新しい定例")],
       ),
+      ["work", "gym"],
     );
     expect(next).toEqual({
       work: { fetchedAt: nowIso, events: [event("work", "新しい定例")] },
@@ -116,10 +144,31 @@ describe("サーバーの答えで、端末に残す予定を新しくする", (
     });
   });
 
+  test("隠しているカレンダーは答えに入らないが、登録が残っていれば前回の予定を残す", () => {
+    // 仕事・家庭を表示していて、仕事を隠したあと（家庭だけの答えが返ってくる）
+    const cache: CalendarCache = {
+      work: { fetchedAt: earlier, events: [event("work", "定例")] },
+      family: { fetchedAt: earlier, events: [event("family", "買い物")] },
+    };
+    const next = updateCalendarCache(
+      cache,
+      response(
+        [subscription("family", nowIso, null)],
+        [event("family", "新しい買い物")],
+      ),
+      ["work", "family"],
+    );
+    expect(next).toEqual({
+      work: cache.work,
+      family: { fetchedAt: nowIso, events: [event("family", "新しい買い物")] },
+    });
+  });
+
   test("読めたが予定がないカレンダーは、空の予定として残す", () => {
     const next = updateCalendarCache(
       { work: { fetchedAt: earlier, events: [event("work", "定例")] } },
       response([subscription("work", nowIso, null)], []),
+      ["work"],
     );
     expect(next).toEqual({ work: { fetchedAt: nowIso, events: [] } });
   });
@@ -180,5 +229,20 @@ describe("画面に出す予定", () => {
   test("ボードにないカレンダー（消した直後）の予定は出さない", () => {
     const display = calendarDisplay(null, cache, ["gym"], false);
     expect(display.events.map((e) => e.title)).toEqual(["前回のヨガ"]);
+  });
+
+  test("読み終わった応答にないカレンダー（サーバーで非表示）の予定は、端末に残っていても出さない", () => {
+    // 表示モードで、ボードの読み込みと予定の読み込みのあいだに非表示の保存が
+    // 確定すると、ボードには残っていても応答には入らない。前回の予定で補うと、
+    // 隠したはずの予定が出てしまう
+    const display = calendarDisplay(
+      response([subscription("family", nowIso, null)], []),
+      cache,
+      ["work", "family"],
+      false,
+    );
+    expect(display.events).toEqual([]);
+    expect(display.missing).toBe(false);
+    expect(display.staleAt).toBeNull();
   });
 });

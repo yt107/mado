@@ -74,6 +74,7 @@ function makeSub(
     googleCalendarId,
     name,
     color: "blue",
+    visible: true,
     lastFetchedAt: null,
     lastError: null,
   };
@@ -86,6 +87,7 @@ function makeIcalSub(index: number): CalendarSubscription {
     googleCalendarId: null,
     name: `iCal ${index}`,
     color: "green",
+    visible: true,
     lastFetchedAt: null,
     lastError: null,
   };

@@ -7,6 +7,8 @@ import {
   CircleAlert,
   Ellipsis,
   ExternalLink,
+  Eye,
+  EyeOff,
   Info,
   Link,
   LoaderCircle,
@@ -72,7 +74,7 @@ type Props = {
   onAdd: (input: CreateCalendarSubscriptionInput) => Promise<string | null>;
   onUpdate: (
     subscriptionId: string,
-    patch: { name?: string; color?: CalendarColor },
+    patch: { name?: string; color?: CalendarColor; visible?: boolean },
   ) => void;
   onDelete: (subscriptionId: string) => void;
   onClose: () => void;
@@ -701,7 +703,11 @@ function SubscriptionRow({
   subscription: CalendarSubscription;
   open: boolean;
   onToggle: () => void;
-  onUpdate: (patch: { name?: string; color?: CalendarColor }) => void;
+  onUpdate: (patch: {
+    name?: string;
+    color?: CalendarColor;
+    visible?: boolean;
+  }) => void;
   onDelete: () => void;
 }) {
   return (
@@ -717,7 +723,12 @@ function SubscriptionRow({
           className="size-2.5 shrink-0 rounded-full"
           style={{ backgroundColor: CALENDAR_COLORS[subscription.color] }}
         />
-        <div className="min-w-0 flex-1">
+        <div
+          className={cx(
+            "min-w-0 flex-1",
+            !subscription.visible && "text-ink-3",
+          )}
+        >
           <div className="flex items-center gap-1.5">
             <p className="truncate font-medium">{subscription.name}</p>
             {subscription.source === "google" && (
@@ -727,12 +738,30 @@ function SubscriptionRow({
             )}
           </div>
           <p className="truncate text-[0.6875rem] text-ink-3">
-            <FetchStatusText
-              lastFetchedAt={subscription.lastFetchedAt}
-              lastError={subscription.lastError}
-            />
+            {!subscription.visible ? (
+              "非表示"
+            ) : (
+              <FetchStatusText
+                lastFetchedAt={subscription.lastFetchedAt}
+                lastError={subscription.lastError}
+              />
+            )}
           </p>
         </div>
+        <button
+          type="button"
+          aria-pressed={subscription.visible}
+          aria-label={`「${subscription.name}」を表示する`}
+          title={subscription.visible ? "表示中" : "非表示"}
+          onClick={() => onUpdate({ visible: !subscription.visible })}
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-raised hover:text-ink"
+        >
+          {subscription.visible ? (
+            <Eye aria-hidden className="size-4" />
+          ) : (
+            <EyeOff aria-hidden className="size-4" />
+          )}
+        </button>
         <button
           type="button"
           onClick={onToggle}

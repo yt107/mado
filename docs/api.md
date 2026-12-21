@@ -378,9 +378,11 @@ iCal の URL を登録する。一度読んでみて、iCal として読めた�
 
 ### `PATCH /api/calendar-subscriptions/:subscriptionId`
 
-名前と色を変える。リクエスト：`{ "name": "会社" }`、`{ "color": "purple" }` など
+名前・色・表示するかを変える。リクエスト：`{ "name": "会社" }`、`{ "color": "purple" }`、`{ "visible": false }` など
 
 - `name` は1〜50文字。`color` は `blue`・`green`・`red`・`purple`・`orange`・`teal`・`pink`・`yellow`
+- `visible` が `false` の購読先は、登録したまま、ウィジェットに出さない（予定も読まない）
+- 変える値が1つもなければ 400
 
 200：購読先
 
@@ -390,7 +392,14 @@ iCal の URL を登録する。一度読んでみて、iCal として読めた�
 
 ### `GET /api/widgets/:widgetId/calendar-events?from=2026-11-01&to=2026-12-05`
 
-登録したカレンダーを全部読み、期間の予定を返す。`from` と `to` は端末の日付（`to` の日も含む。62日まで）。
+表示するカレンダーを読み、期間の予定を返す。`from` と `to` は端末の日付（`to` の日も含む。62日まで）。
+
+| クエリ | 値 |
+|---|---|
+| `subscriptions`（なくてもよい） | 読む購読先の ID をカンマでつないだもの（10個まで）。ほかのウィジェットの購読先の ID は無視する。形が正しくなければ 400 |
+
+- 画面は、今表示にしている購読先を `subscriptions` で渡す。目のボタンで表示に戻した直後、保存（`PATCH /api/calendar-subscriptions/:subscriptionId`）が終わる前に読み直しても、予定が欠けないようにするため
+- `subscriptions` がなければ、表示する購読先（`visible` が `true`）を読む。隠した購読先は読まない
 
 200：
 
@@ -414,7 +423,7 @@ iCal の URL を登録する。一度読んでみて、iCal として読めた�
 - 予定は DB に保存しない（docs/er.md の「DBに持たないもの」）。画面は、最後に読めた予定を端末に残し、`lastError` があるカレンダーは、その予定を「更新に失敗・12/3 9:40 時点」と添えて見せる
 - `googleCalendars` は、Google カレンダーの iCal（`https://calendar.google.com/calendar/ical/<カレンダーの ID>/…`）を登録した購読先。表示モードで、押すと Google カレンダーを新しいタブで開くために使う（`https://calendar.google.com/calendar/r?authuser=<account>`）。予定を読めなくても返す
 - `account` は、カレンダーの ID がメールアドレスのとき（メインのカレンダー）、その値。ほかのカレンダー（`…@group.calendar.google.com`）や祝日のカレンダーは `null`（アカウントを選ばずに開く）。iCal の URL そのもの（秘密の部分）は返さない
-- 画面は、ボードにある購読先のものだけを使う（消した直後の購読先は使わない。予定と同じ）
+- 画面は、ボードにあって表示にしている購読先のものだけを使う（消したり隠したりした直後の購読先は使わない。予定と同じ）
 
 ### `POST /api/widgets/:widgetId/news-feeds`
 

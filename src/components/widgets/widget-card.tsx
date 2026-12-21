@@ -115,7 +115,12 @@ function WidgetContent({
       return <WeatherWidget widget={widget} size={cells} />;
     case "calendar":
       return (
-        <CalendarWidget widget={widget} size={cells} openLink={interactive} />
+        <CalendarWidget
+          widget={widget}
+          size={cells}
+          openLink={interactive}
+          editing={!interactive}
+        />
       );
     case "news":
       return (

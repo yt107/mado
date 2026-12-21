@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type * as z from "zod";
 
 import {
@@ -60,6 +60,7 @@ const subscriptionColumns = {
   googleCalendarId: calendarSubscriptions.googleCalendarId,
   name: calendarSubscriptions.name,
   color: calendarSubscriptions.color,
+  visible: calendarSubscriptions.visible,
   lastFetchedAt: calendarSubscriptions.lastFetchedAt,
   lastError: calendarSubscriptions.lastError,
 };
@@ -70,6 +71,7 @@ type SubscriptionRow = {
   googleCalendarId: string | null;
   name: string;
   color: string;
+  visible: boolean;
   lastFetchedAt: Date | null;
   lastError: string | null;
 };
@@ -323,6 +325,7 @@ export async function updateCalendarSubscription(
       .set({
         ...(patch.name !== undefined && { name: patch.name }),
         ...(patch.color !== undefined && { color: patch.color }),
+        ...(patch.visible !== undefined && { visible: patch.visible }),
       })
       .where(eq(calendarSubscriptions.id, subscriptionId))
       .returning(subscriptionColumns);
@@ -356,11 +359,15 @@ export async function getCalendarEvents(
   widgetId: string,
   from: string,
   to: string,
+  subscriptionIds?: string[],
 ): Promise<Result<CalendarEventsResponse>> {
   const widget = await findOwnedWidget(userId, widgetId);
   if (!widget) return fail({ code: "not_found" });
   if (widget.type !== "calendar") return wrongType("calendar");
 
+  // 非表示の購読先は読まない。subscriptionIds を渡したら、その購読先を読む
+  // （ほかのウィジェットのものは無視する）。渡さなければ、表示にしている購読先を読む
+  // （subscriptionIds を送らない、前のバージョンの画面のため）
   const rows = await db
     .select({
       ...subscriptionColumns,
@@ -369,7 +376,14 @@ export async function getCalendarEvents(
       rateLimitCount: calendarSubscriptions.rateLimitCount,
     })
     .from(calendarSubscriptions)
-    .where(eq(calendarSubscriptions.widgetId, widgetId))
+    .where(
+      and(
+        eq(calendarSubscriptions.widgetId, widgetId),
+        subscriptionIds
+          ? inArray(calendarSubscriptions.id, subscriptionIds)
+          : eq(calendarSubscriptions.visible, true),
+      ),
+    )
     .orderBy(asc(calendarSubscriptions.createdAt));
 
   const now = new Date();

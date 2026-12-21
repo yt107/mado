@@ -24,6 +24,7 @@ import {
 
 import { WIDGET_ICONS } from "@/components/widgets/widget-icon";
 import { api } from "@/lib/api-client";
+import { removeFromCalendarCache } from "@/lib/calendar-cache";
 import {
   DESIGN_SIZES,
   DISPLAY_TARGET_LABELS,
@@ -360,10 +361,31 @@ export function Editor({
       });
       if (res.ok) {
         const created = await res.json();
-        setWidgets((current) => [
-          ...current.filter((w) => w.id !== created.id),
-          created,
-        ]);
+        setWidgets((current) => {
+          if (!current.some((w) => w.id === created.id)) {
+            return [...current, created];
+          }
+          // 置き直し（すでにあるウィジェット）なら、中身（購読・メモなど）は画面のものを保ち、
+          // 配置は、この保存で置いた表示先の分だけサーバーに合わせる。
+          // 応答の中身は送信した時点のものなので、全部に入れ替えると、
+          // あいだに行った編集（表示の切替や、ほかの表示先で外すこと）を巻き戻してしまう
+          const placed = created.placements.find(
+            (p) => p.displayTarget === displayTarget,
+          );
+          return current.map((w) =>
+            w.id === created.id
+              ? {
+                  ...w,
+                  placements: [
+                    ...w.placements.filter(
+                      (p) => p.displayTarget !== displayTarget,
+                    ),
+                    ...(placed ? [placed] : []),
+                  ],
+                }
+              : w,
+          );
+        });
         setSelectedId(created.id);
         announce(
           `${WIDGET_LABELS[type]}を${describePlacement(placement, GRIDS[displayTarget])}に置きました`,
@@ -670,7 +692,7 @@ export function Editor({
   function updateCalendar(
     widgetId: string,
     subscriptionId: string,
-    patch: { name?: string; color?: CalendarColor },
+    patch: { name?: string; color?: CalendarColor; visible?: boolean },
   ) {
     const seq = pendingCalendarChanges.recordPatch(subscriptionId, patch);
     boardSync.markExternalMutation();
@@ -720,7 +742,16 @@ export function Editor({
         boardSync.markExternalMutation();
         pendingCalendarChanges.settleDelete(subscriptionId, seq);
       }
-      return res;
+      if (res.ok || res.status === 404) {
+        // 予定のキャッシュから除く。ぜんぶ非表示にしてから消すと
+        // 予定の読み直しが走らず、消した購読先の予定が端末に残ってしまう。
+        // 応答を受け取れずに送り直したときは 404 になるが、そのときも
+        // サーバーでは消えているので、同じように除く
+        removeFromCalendarCache(widgetId, subscriptionId);
+      }
+      // 404（応答を受け取れずに送り直したら、すでに消えていた）は、
+      // 消すという操作の結果になっているので、保存は成功として扱う
+      return res.status === 404 ? { ok: true, status: res.status } : res;
     });
     announce(`「${name ?? "カレンダー"}」の登録をやめました`);
   }

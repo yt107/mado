@@ -12,6 +12,7 @@ import { useNow } from "@/lib/hooks/use-now";
 import {
   calendarDisplay,
   readCalendarCache,
+  removedSubscriptionIds,
   saveCalendarCache,
   updateCalendarCache,
   type CalendarCache,
@@ -60,11 +61,14 @@ export function CalendarWidget({
   widget,
   size,
   openLink = false,
+  editing = false,
 }: {
   widget: BoardWidget;
   size: Size;
   // 表示モード。Google カレンダーを登録していれば、押すと Google カレンダーを開く
   openLink?: boolean;
+  // 編集モード。画面の表示・非表示が保存より先に進むため、読む購読を画面から伝える
+  editing?: boolean;
 }) {
   const settings = readCalendarSettings(widget.settings);
   const now = useNow();
@@ -84,6 +88,7 @@ export function CalendarWidget({
       now={now}
       size={size}
       openLink={openLink}
+      editing={editing}
     />
   );
 }
@@ -93,16 +98,39 @@ async function loadEvents(
   widgetId: string,
   from: string,
   to: string,
+  subscriptionIds: string[],
+  registeredIds: string[],
+  // 編集モードでは true。画面の表示・非表示が保存より先に進むため、読む購読を明示する。
+  // 表示モードでは送らない（画面はサーバーの状態を映すだけなので、サーバー側で
+  // 非表示を除くほうが、保存が届いたあとの読み込みに早く追いつく）
+  explicit: boolean,
+  signal?: AbortSignal,
 ): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
-    query: { from, to },
+    query: explicit
+      ? { from, to, subscriptions: subscriptionIds.join(",") }
+      : { from, to },
   });
   if (!res.ok) {
     throw new Error("予定を読み込めませんでした");
   }
   const response = await res.json();
-  const cache = updateCalendarCache(readCalendarCache(widgetId), response);
+  // 破棄された読み込み（表示する購読が変わった、次の読み込みが始まった）なら、
+  // キャッシュを書きかえない。遅れて届いた古い予定で、新しい予定を上書きしないように
+  if (signal?.aborted) {
+    throw new Error("予定を読み込めませんでした");
+  }
+  const cache = updateCalendarCache(
+    readCalendarCache(widgetId),
+    response,
+    registeredIds,
+  );
+  // 消した購読は書き戻さない。消す前に始まったこの読み込みの応答には
+  // その購読が入っていることがあるが、サーバーではもう消えている
+  for (const id of removedSubscriptionIds(widgetId)) {
+    delete cache[id];
+  }
   saveCalendarCache(widgetId, cache);
   return { response, cache };
 }
@@ -113,32 +141,59 @@ function LiveCalendar({
   now,
   size,
   openLink,
+  editing,
 }: {
   widget: BoardWidget;
   settings: CalendarSettings;
   now: Date;
   size: Size;
   openLink: boolean;
+  editing: boolean;
 }) {
   const subscriptions = widget.calendarSubscriptions ?? [];
+  const visible = subscriptions.filter((s) => s.visible);
   const { from, to } = calendarRange(now, settings.weekStart);
-  // 購読先や期間（日付が変わった、週の始まりを変えた）が変わったら、すぐ読み直す
+  // 表示する購読先や期間（日付が変わった、週の始まりを変えた）が変わったら、すぐ読み直す。
+  // 読む購読先は画面から伝える（表示・非表示の保存が終わる前に読み直しても、予定が欠けないように）
+  const visibleIds = visible.map((s) => s.id).toSorted();
+  // 登録している購読先の ID もキーに含める。購読先を足したり消したりしても
+  // 表示対象が変わらないことがあるが、読み直さないと途中の読み込みが続き、
+  // 消した購読先の予定がキャッシュに復活してしまうため
+  const registeredIds = subscriptions.map((s) => s.id).toSorted();
   const key =
-    subscriptions.length > 0
-      ? `${from}:${to}:${subscriptions.map((s) => s.id).join(",")}`
+    visibleIds.length > 0
+      ? `${from}:${to}:${visibleIds.join(",")}:${registeredIds.join(",")}`
       : null;
   const state = useRemoteData(
     key,
-    () => loadEvents(widget.id, from, to),
+    (signal) =>
+      loadEvents(
+        widget.id,
+        from,
+        to,
+        visibleIds,
+        registeredIds,
+        editing,
+        signal,
+      ),
     settings.refreshMinutes * 60_000,
   );
-  // 開いたときに端末に残っていた前回の予定（読み終わるまでと、API に届かなかったときに出す）
-  const [storedCache] = useState(() => readCalendarCache(widget.id));
+  // 端末に残っている前回の予定（読み終わるまでと、API に届かなかったときに出す）。
+  // 読み直しているあいだも、いちばん新しい取得結果を使う（開いた時点のものに戻さない）。
+  // 前の描画との比較で、読み終わったときだけ取り込む（React が認める、描画中の状態の調整）
+  const [latestCache, setLatestCache] = useState(() =>
+    readCalendarCache(widget.id),
+  );
+  const [readData, setReadData] = useState(state.data);
+  if (state.data !== readData) {
+    setReadData(state.data);
+    if (state.data) setLatestCache(state.data.cache);
+  }
   const response = state.data?.response ?? null;
   const display = calendarDisplay(
     response,
-    state.data?.cache ?? storedCache,
-    subscriptions.map((s) => s.id),
+    state.data?.cache ?? latestCache,
+    visible.map((s) => s.id),
     state.error !== null && response === null,
   );
   // 「更新に失敗・○時点」の時点。前回の予定を見せているカレンダーがあるときと、
@@ -171,24 +226,32 @@ function LiveCalendar({
       />
     );
   }
+  if (visible.length === 0) {
+    return (
+      <CalendarView
+        settings={settings}
+        data={{ subscriptions: [], events: [] }}
+        now={now}
+        size={size}
+        empty="表示するカレンダーがありません。編集モードで出したいカレンダーを表示にしてください"
+      />
+    );
+  }
   return (
     <CalendarView
       settings={settings}
       // 名前と色は、ボードの値（編集ですぐ変わる）を使う。
-      // 予定も、ボードにある購読先のものだけを出す（消した購読先の予定が残らないように）
+      // 予定も、表示している購読先のものだけを出す（隠したり消したりした購読先の予定が残らないように）
       data={{
-        subscriptions,
-        events: eventsOfSubscriptions(display.events, subscriptions),
+        subscriptions: visible,
+        events: eventsOfSubscriptions(display.events, visible),
       }}
       now={now}
       size={size}
       state={status}
       openUrl={
         openLink
-          ? googleCalendarOpenUrl(
-              response?.googleCalendars ?? [],
-              subscriptions,
-            )
+          ? googleCalendarOpenUrl(response?.googleCalendars ?? [], visible)
           : null
       }
     />
@@ -272,9 +335,11 @@ export function CalendarView({
       ? [...days, upcoming]
       : days;
   const hasLists = parts.today || parts.tomorrow || parts.upcoming;
+  // 未登録・全部隠したときの案内も、予定の一覧と同じ場所に出す（月表示の横や下に残るように）
+  const hasContent = hasLists || empty !== undefined;
   // 幅が2マス以上の縦長では、月表示を上に、幅いっぱいに広げる。高さは、下の予定の分を残して決める
   const stackedHeight =
-    parts.month && !side && hasLists && size.w >= 2 && box
+    parts.month && !side && hasContent && size.w >= 2 && box
       ? stackedMonthHeight(
           box.width,
           box.height,
@@ -282,7 +347,7 @@ export function CalendarView({
             .length / 7,
         )
       : null;
-  const message = empty ?? (state?.loading ? "読み込み中…" : null);
+  const message = state?.loading ? "読み込み中…" : null;
   // 1行の高さでは、名前の行をやめて、最初の見出しにアイコンを付ける
   const iconInList = !parts.month && short && sections.length > 0 && !message;
   const title = !parts.month && !iconInList;
@@ -317,7 +382,9 @@ export function CalendarView({
         // 測り終わるまでは隠す（月表示が一瞬だけ出て消えないように）
         style={{ visibility: box ? undefined : "hidden" }}
       >
-        {parts.month && (
+        {/* 幅が1マスでは月表示の高さを決められず、案内が月表示の下に押し出されて
+            見えなくなる。空の月表示は予定の情報を持たないので、案内だけを出す */}
+        {parts.month && !(empty !== undefined && size.w === 1) && (
           <MonthView
             now={now}
             settings={settings}
@@ -325,13 +392,13 @@ export function CalendarView({
             colors={colors}
             // 横に並べるときと、月表示だけのときは、高さいっぱいに広げる。
             // 縦長で上に置くときは、決めた高さいっぱいに広げる
-            fill={side || !hasLists || stackedHeight !== null}
+            fill={side || !hasContent || stackedHeight !== null}
             roomy={!short}
             height={stackedHeight}
             className={
               stackedHeight !== null
                 ? "shrink-0"
-                : !side || !hasLists
+                : !side || !hasContent
                   ? undefined
                   : short
                     ? "w-[min(48%,115cqh)] shrink-0"
@@ -341,10 +408,17 @@ export function CalendarView({
             }
           />
         )}
-        {parts.month && !side && hasLists && (
-          <hr className="my-[1em] border-line" />
-        )}
-        {hasLists &&
+        {parts.month &&
+          !(empty !== undefined && size.w === 1) &&
+          !side &&
+          hasContent && <hr className="my-[1em] border-line" />}
+        {empty ? (
+          // 未登録・全部隠したときの案内。予定の一覧がないレイアウト（月表示だけ）でも出す
+          <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">
+            {empty}
+          </p>
+        ) : (
+          hasLists &&
           (message ? (
             <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">
               {message}
@@ -356,7 +430,8 @@ export function CalendarView({
               short={short}
               icon={iconInList}
             />
-          ))}
+          ))
+        )}
       </div>
       {openUrl && (
         // ウィジェットのどこを押しても開くよう、余白（28px × 拡大率）の分も広げて、カード全体を覆う

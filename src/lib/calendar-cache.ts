@@ -71,23 +71,28 @@ export function clearCalendarCaches() {
 
 // サーバーの答えで、端末に残す予定を新しくする。
 // 読めたカレンダーは、その予定に入れ替える。読めなかったカレンダーは、前回の予定をそのまま残す。
-// 登録をやめたカレンダー（答えに入っていないもの）の分は消す
+// subscriptionIds は、いま登録しているカレンダー。隠しているカレンダーは答えに入らないが、
+// 登録は残っているので前回の予定を残す。登録をやめたカレンダーの分は消す
 export function updateCalendarCache(
   cache: CalendarCache,
   response: CalendarEventsResponse,
+  subscriptionIds: string[],
 ): CalendarCache {
   const next: CalendarCache = {};
-  for (const subscription of response.subscriptions) {
-    const previous = cache[subscription.id];
-    if (subscription.lastError === null && subscription.lastFetchedAt) {
-      next[subscription.id] = {
+  for (const id of subscriptionIds) {
+    const subscription = response.subscriptions.find((s) => s.id === id);
+    const previous = cache[id];
+    if (
+      subscription &&
+      subscription.lastError === null &&
+      subscription.lastFetchedAt
+    ) {
+      next[id] = {
         fetchedAt: subscription.lastFetchedAt,
-        events: response.events.filter(
-          (event) => event.subscriptionId === subscription.id,
-        ),
+        events: response.events.filter((event) => event.subscriptionId === id),
       };
     } else if (previous) {
-      next[subscription.id] = previous;
+      next[id] = previous;
     }
   }
   return next;
@@ -121,6 +126,10 @@ export function calendarDisplay(
       );
       continue;
     }
+    // 読み終わった応答にない購読は、サーバーで非表示（または削除）になっている。
+    // 表示モードでは読む購読を明示しないので、応答にないことはサーバーの最新の状態。
+    // 端末に残った前回の予定で補うと、非表示にしたはずの予定が出てしまう
+    if (response && !status) continue;
     const cached = cache[id];
     const notRead = status ? status.lastError !== null : failed;
     if (cached) {
@@ -133,4 +142,34 @@ export function calendarDisplay(
   const staleAt =
     staleTimes.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
   return { events, staleAt, missing };
+}
+
+// この画面で消した購読（ウィジェットごと）。消した購読は登録し直しても別の ID になるので、
+// 覚えておいて、消す前に始まった古い読み込みが予定を書き戻さないようにする。
+// 画面を開き直すと消えるが、書き戻しは同じ画面の途中の読み込みからしか起きない
+const removedSubscriptions = new Map<string, Set<string>>();
+
+/**
+ * 購読をひとつ消したとき、その予定をキャッシュから除く。
+ * ぜんぶ非表示にしてから消すと予定の読み直しが走らないため、
+ * 成功したタイミングで明示的に除く必要がある
+ */
+export function removeFromCalendarCache(
+  widgetId: string,
+  subscriptionId: string,
+): void {
+  if (typeof window === "undefined") return;
+  const removed = removedSubscriptions.get(widgetId) ?? new Set<string>();
+  removed.add(subscriptionId);
+  removedSubscriptions.set(widgetId, removed);
+  const cache = readCalendarCache(widgetId);
+  if (!(subscriptionId in cache)) return;
+  const next = { ...cache };
+  delete next[subscriptionId];
+  saveCalendarCache(widgetId, next);
+}
+
+/** この画面で消した購読。予定のキャッシュを書く前に除く（古い読み込みの書き戻しを防ぐ） */
+export function removedSubscriptionIds(widgetId: string): ReadonlySet<string> {
+  return removedSubscriptions.get(widgetId) ?? new Set();
 }
