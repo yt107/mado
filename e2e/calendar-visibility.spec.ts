@@ -435,3 +435,86 @@ test("置き直しの応答が届く前の表示切替が、応答で巻き戻�
     page.getByRole("button", { name: "「仕事」を表示する" }),
   ).toHaveAttribute("aria-pressed", "false");
 });
+
+test("置き直しの応答が届いても、あいだに別の表示先で外した編集が残る", async ({
+  page,
+}) => {
+  await page.route(/open-meteo\.com/, (route) => route.abort());
+  const email = "cal-replace-placement@example.com";
+  const { subscriptionId } = await prepareCalendar(page, email);
+  const full = mockCalendarEvents(subscriptionId, email);
+  await page.route("**/api/widgets/*/calendar-events?*", (route) => {
+    const ids = new URL(route.request().url()).searchParams.get(
+      "subscriptions",
+    );
+    route.fulfill({
+      json: ids?.includes(subscriptionId)
+        ? full
+        : { subscriptions: [], events: [], googleCalendars: [] },
+    });
+  });
+
+  // PC の表示先からカレンダーを外す（タブレット横には残っている）
+  await page.goto("/edit");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  const removedPc = page.waitForResponse(
+    (res) =>
+      res.request().method() === "DELETE" &&
+      /\/placements\/pc$/.test(new URL(res.url()).pathname),
+  );
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "外す" })
+    .click();
+  expect((await removedPc).ok()).toBe(true);
+
+  // 置き直しの保存（POST）を止めておいて、「空いている場所に追加」を押す
+  let releasePost!: () => void;
+  const postGate = new Promise<void>((resolve) => {
+    releasePost = resolve;
+  });
+  await page.route("**/api/boards/*/widgets", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await postGate;
+    return route.continue();
+  });
+  await page
+    .getByRole("button", { name: "カレンダーを空いている場所に追加" })
+    .click();
+
+  // 保存が届かないあいだに、タブレット横の表示先でも外す
+  await page.getByLabel("表示先").selectOption("tablet_landscape");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  const removedTablet = page.waitForResponse(
+    (res) =>
+      res.request().method() === "DELETE" &&
+      /\/placements\/tablet_landscape$/.test(new URL(res.url()).pathname),
+  );
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "外す" })
+    .click();
+
+  // 外す保存（DELETE）は置き直し（POST）のあとに並ぶ。POST の応答には、
+  // 送信した時点の配置（タブレット横にもある状態）が入っている
+  releasePost();
+  expect((await removedTablet).ok()).toBe(true);
+
+  // 応答で画面に復活しない（外したまま）
+  await expect(page.getByRole("button", { name: /^カレンダー、/ })).toHaveCount(
+    0,
+  );
+
+  // 読み直しても、タブレット横にはなく、PC には置き直した分が残る。
+  // 開いたときの表示先はウィンドウの大きさで決まる（このサイズでは PC）ので、
+  // タブレット横に切り替えてから確かめる
+  await page.reload();
+  await page.getByLabel("表示先").selectOption("tablet_landscape");
+  await expect(page.getByRole("button", { name: /^カレンダー、/ })).toHaveCount(
+    0,
+  );
+  await page.getByLabel("表示先").selectOption("pc");
+  await expect(page.getByRole("button", { name: /^カレンダー、/ })).toHaveCount(
+    1,
+  );
+});

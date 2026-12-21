@@ -138,9 +138,14 @@ function LiveCalendar({
   // 表示する購読先や期間（日付が変わった、週の始まりを変えた）が変わったら、すぐ読み直す。
   // 読む購読先は画面から伝える（表示・非表示の保存が終わる前に読み直しても、予定が欠けないように）
   const visibleIds = visible.map((s) => s.id).toSorted();
+  // 登録している購読先の ID もキーに含める。購読先を足したり消したりしても
+  // 表示対象が変わらないことがあるが、読み直さないと途中の読み込みが続き、
+  // 消した購読先の予定がキャッシュに復活してしまうため
+  const registeredIds = subscriptions.map((s) => s.id).toSorted();
   const key =
-    visibleIds.length > 0 ? `${from}:${to}:${visibleIds.join(",")}` : null;
-  const registeredIds = subscriptions.map((s) => s.id);
+    visibleIds.length > 0
+      ? `${from}:${to}:${visibleIds.join(",")}:${registeredIds.join(",")}`
+      : null;
   const state = useRemoteData(
     key,
     (signal) =>
@@ -351,7 +356,9 @@ export function CalendarView({
         // 測り終わるまでは隠す（月表示が一瞬だけ出て消えないように）
         style={{ visibility: box ? undefined : "hidden" }}
       >
-        {parts.month && (
+        {/* 幅が1マスでは月表示の高さを決められず、案内が月表示の下に押し出されて
+            見えなくなる。空の月表示は予定の情報を持たないので、案内だけを出す */}
+        {parts.month && !(empty !== undefined && size.w === 1) && (
           <MonthView
             now={now}
             settings={settings}
@@ -375,9 +382,10 @@ export function CalendarView({
             }
           />
         )}
-        {parts.month && !side && hasContent && (
-          <hr className="my-[1em] border-line" />
-        )}
+        {parts.month &&
+          !(empty !== undefined && size.w === 1) &&
+          !side &&
+          hasContent && <hr className="my-[1em] border-line" />}
         {empty ? (
           // 未登録・全部隠したときの案内。予定の一覧がないレイアウト（月表示だけ）でも出す
           <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">

@@ -24,6 +24,7 @@ import {
 
 import { WIDGET_ICONS } from "@/components/widgets/widget-icon";
 import { api } from "@/lib/api-client";
+import { removeFromCalendarCache } from "@/lib/calendar-cache";
 import {
   DESIGN_SIZES,
   DISPLAY_TARGET_LABELS,
@@ -365,10 +366,24 @@ export function Editor({
             return [...current, created];
           }
           // 置き直し（すでにあるウィジェット）なら、中身（購読・メモなど）は画面のものを保ち、
-          // 配置だけサーバーに合わせる。応答の中身は送信した時点のものなので、
-          // あいだに行った編集（表示の切替など）を巻き戻してしまう
+          // 配置は、この保存で置いた表示先の分だけサーバーに合わせる。
+          // 応答の中身は送信した時点のものなので、全部に入れ替えると、
+          // あいだに行った編集（表示の切替や、ほかの表示先で外すこと）を巻き戻してしまう
+          const placed = created.placements.find(
+            (p) => p.displayTarget === displayTarget,
+          );
           return current.map((w) =>
-            w.id === created.id ? { ...w, placements: created.placements } : w,
+            w.id === created.id
+              ? {
+                  ...w,
+                  placements: [
+                    ...w.placements.filter(
+                      (p) => p.displayTarget !== displayTarget,
+                    ),
+                    ...(placed ? [placed] : []),
+                  ],
+                }
+              : w,
           );
         });
         setSelectedId(created.id);
@@ -726,6 +741,11 @@ export function Editor({
       if (res.ok || (status >= 400 && status < 500 && status !== 429)) {
         boardSync.markExternalMutation();
         pendingCalendarChanges.settleDelete(subscriptionId, seq);
+      }
+      if (res.ok) {
+        // 予定のキャッシュから除く。ぜんぶ非表示にしてから消すと
+        // 予定の読み直しが走らず、消した購読先の予定が端末に残ってしまう
+        removeFromCalendarCache(widgetId, subscriptionId);
       }
       return res;
     });

@@ -286,4 +286,23 @@ describe("CalendarView の並べ方", () => {
     expect(month()).not.toBeNull();
     expect(screen.getByText("表示するカレンダーがありません")).toBeTruthy();
   });
+
+  test("幅が1マスなら、案内を優先して月表示を出さない", () => {
+    view(
+      { w: 1, h: 1 },
+      {
+        empty: "表示するカレンダーがありません",
+        settings: {
+          showMonth: true,
+          showToday: false,
+          showTomorrow: false,
+          showUpcoming: false,
+        },
+      },
+    );
+    // 幅1マスでは月表示の高さを決められず、案内が押し出されて見えなくなるため、
+    // 空の月表示（予定の情報を持たない）は省略する
+    expect(month()).toBeNull();
+    expect(screen.getByText("表示するカレンダーがありません")).toBeTruthy();
+  });
 });

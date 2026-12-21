@@ -4,6 +4,7 @@ import {
   calendarDisplay,
   clearCalendarCaches,
   readCalendarCache,
+  removeFromCalendarCache,
   saveCalendarCache,
   updateCalendarCache,
   type CalendarCache,
@@ -81,6 +82,23 @@ describe("端末に残す予定の読み書き", () => {
     );
     expect(readCalendarCache("widget_3")).toEqual({});
     expect(localStorage.getItem("mado:calendar-events:widget_3")).toBeNull();
+  });
+
+  test("購読をひとつ消すと、その予定だけを除き、ほかは残す", () => {
+    saveCalendarCache("widget_1", {
+      work: { fetchedAt: earlier, events: [event("work", "定例")] },
+      gym: { fetchedAt: earlier, events: [event("gym", "ヨガ")] },
+    });
+    removeFromCalendarCache("widget_1", "work");
+    expect(readCalendarCache("widget_1")).toEqual({
+      gym: { fetchedAt: earlier, events: [event("gym", "ヨガ")] },
+    });
+    // 最後のひとつを消したら、キャッシュごと消える
+    removeFromCalendarCache("widget_1", "gym");
+    expect(localStorage.getItem("mado:calendar-events:widget_1")).toBeNull();
+    // 入っていない購読や、存在しないウィジェットを消しても何も起きない
+    removeFromCalendarCache("widget_1", "work");
+    removeFromCalendarCache("widget_2", "work");
   });
 
   test("ログアウト・退会では、すべてのウィジェットの分を消し、ほかのものは残す", () => {

@@ -139,3 +139,20 @@ export function calendarDisplay(
     staleTimes.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
   return { events, staleAt, missing };
 }
+
+/**
+ * 購読をひとつ消したとき、その予定をキャッシュから除く。
+ * ぜんぶ非表示にしてから消すと予定の読み直しが走らないため、
+ * 成功したタイミングで明示的に除く必要がある
+ */
+export function removeFromCalendarCache(
+  widgetId: string,
+  subscriptionId: string,
+): void {
+  if (typeof window === "undefined") return;
+  const cache = readCalendarCache(widgetId);
+  if (!(subscriptionId in cache)) return;
+  const next = { ...cache };
+  delete next[subscriptionId];
+  saveCalendarCache(widgetId, next);
+}
