@@ -60,11 +60,14 @@ export function CalendarWidget({
   widget,
   size,
   openLink = false,
+  editing = false,
 }: {
   widget: BoardWidget;
   size: Size;
   // 表示モード。Google カレンダーを登録していれば、押すと Google カレンダーを開く
   openLink?: boolean;
+  // 編集モード。画面の表示・非表示が保存より先に進むため、読む購読を画面から伝える
+  editing?: boolean;
 }) {
   const settings = readCalendarSettings(widget.settings);
   const now = useNow();
@@ -84,6 +87,7 @@ export function CalendarWidget({
       now={now}
       size={size}
       openLink={openLink}
+      editing={editing}
     />
   );
 }
@@ -95,11 +99,17 @@ async function loadEvents(
   to: string,
   subscriptionIds: string[],
   registeredIds: string[],
+  // 編集モードでは true。画面の表示・非表示が保存より先に進むため、読む購読を明示する。
+  // 表示モードでは送らない（画面はサーバーの状態を映すだけなので、サーバー側で
+  // 非表示を除くほうが、保存が届いたあとの読み込みに早く追いつく）
+  explicit: boolean,
   signal?: AbortSignal,
 ): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
-    query: { from, to, subscriptions: subscriptionIds.join(",") },
+    query: explicit
+      ? { from, to, subscriptions: subscriptionIds.join(",") }
+      : { from, to },
   });
   if (!res.ok) {
     throw new Error("予定を読み込めませんでした");
@@ -125,12 +135,14 @@ function LiveCalendar({
   now,
   size,
   openLink,
+  editing,
 }: {
   widget: BoardWidget;
   settings: CalendarSettings;
   now: Date;
   size: Size;
   openLink: boolean;
+  editing: boolean;
 }) {
   const subscriptions = widget.calendarSubscriptions ?? [];
   const visible = subscriptions.filter((s) => s.visible);
@@ -149,7 +161,15 @@ function LiveCalendar({
   const state = useRemoteData(
     key,
     (signal) =>
-      loadEvents(widget.id, from, to, visibleIds, registeredIds, signal),
+      loadEvents(
+        widget.id,
+        from,
+        to,
+        visibleIds,
+        registeredIds,
+        editing,
+        signal,
+      ),
     settings.refreshMinutes * 60_000,
   );
   // 端末に残っている前回の予定（読み終わるまでと、API に届かなかったときに出す）。

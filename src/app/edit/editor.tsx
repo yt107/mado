@@ -742,9 +742,11 @@ export function Editor({
         boardSync.markExternalMutation();
         pendingCalendarChanges.settleDelete(subscriptionId, seq);
       }
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
         // 予定のキャッシュから除く。ぜんぶ非表示にしてから消すと
-        // 予定の読み直しが走らず、消した購読先の予定が端末に残ってしまう
+        // 予定の読み直しが走らず、消した購読先の予定が端末に残ってしまう。
+        // 応答を受け取れずに送り直したときは 404 になるが、そのときも
+        // サーバーでは消えているので、同じように除く
         removeFromCalendarCache(widgetId, subscriptionId);
       }
       return res;
