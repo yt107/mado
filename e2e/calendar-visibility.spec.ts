@@ -353,3 +353,85 @@ test("遅れて届いた古い予定で、画面とキャッシュが上書き�
   expect(cache).toContain("新しい予定");
   expect(cache).not.toContain("古い予定");
 });
+
+test("置き直しの応答が届く前の表示切替が、応答で巻き戻されない", async ({
+  page,
+}) => {
+  await page.route(/open-meteo\.com/, (route) => route.abort());
+  const email = "cal-replace@example.com";
+  const { subscriptionId } = await prepareCalendar(page, email);
+  const full = mockCalendarEvents(subscriptionId, email);
+  await page.route("**/api/widgets/*/calendar-events?*", (route) => {
+    const ids = new URL(route.request().url()).searchParams.get(
+      "subscriptions",
+    );
+    route.fulfill({
+      json: ids?.includes(subscriptionId)
+        ? full
+        : { subscriptions: [], events: [], googleCalendars: [] },
+    });
+  });
+
+  // PC の表示先からカレンダーを外す（タブレット横には残っている）
+  await page.goto("/edit");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  const removed = page.waitForResponse(
+    (res) =>
+      res.request().method() === "DELETE" &&
+      /\/placements\/pc$/.test(new URL(res.url()).pathname),
+  );
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "外す" })
+    .click();
+  expect((await removed).ok()).toBe(true);
+
+  // 置き直しの保存（POST）を止めておいて、「空いている場所に追加」を押す
+  let releasePost!: () => void;
+  const postGate = new Promise<void>((resolve) => {
+    releasePost = resolve;
+  });
+  await page.route("**/api/boards/*/widgets", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await postGate;
+    return route.continue();
+  });
+  await page
+    .getByRole("button", { name: "カレンダーを空いている場所に追加" })
+    .click();
+
+  // 保存が届かないあいだに、タブレット横の表示先で非表示に切り替える
+  await page.getByLabel("表示先").selectOption("tablet_landscape");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  const toggle = page.getByRole("button", { name: "「仕事」を表示する" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+  // 置き直しの応答（送信した時点の、表示中の中身）が届き、続けて PATCH も保存される
+  const patched = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PATCH" &&
+      /\/api\/calendar-subscriptions\//.test(new URL(res.url()).pathname),
+  );
+  releasePost();
+  expect((await patched).ok()).toBe(true);
+
+  // 応答で画面が巻き戻らず、非表示のまま（自動保存済みでも予定は出ない）
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("テストの予定")).toHaveCount(0);
+
+  // 読み直しても非表示のまま
+  await page.reload();
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "「仕事」を表示する" }),
+  ).toHaveAttribute("aria-pressed", "false");
+});

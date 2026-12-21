@@ -360,10 +360,17 @@ export function Editor({
       });
       if (res.ok) {
         const created = await res.json();
-        setWidgets((current) => [
-          ...current.filter((w) => w.id !== created.id),
-          created,
-        ]);
+        setWidgets((current) => {
+          if (!current.some((w) => w.id === created.id)) {
+            return [...current, created];
+          }
+          // 置き直し（すでにあるウィジェット）なら、中身（購読・メモなど）は画面のものを保ち、
+          // 配置だけサーバーに合わせる。応答の中身は送信した時点のものなので、
+          // あいだに行った編集（表示の切替など）を巻き戻してしまう
+          return current.map((w) =>
+            w.id === created.id ? { ...w, placements: created.placements } : w,
+          );
+        });
         setSelectedId(created.id);
         announce(
           `${WIDGET_LABELS[type]}を${describePlacement(placement, GRIDS[displayTarget])}に置きました`,
