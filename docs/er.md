@@ -96,6 +96,7 @@ erDiagram
     text name
     bytea url_encrypted "iCalの非公開URL（暗号化して保存）"
     text color "予定の色分け"
+    boolean visible "ウィジェットに出すか（登録したまま隠せる）"
     timestamptz last_fetched_at "「10:28 更新」の表示に使う"
     text last_error "「取得できません」の表示に使う"
     timestamptz retry_at "「多すぎる」と断られたあと、次に読みに行ってよい日時"

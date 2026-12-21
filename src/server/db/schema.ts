@@ -165,6 +165,8 @@ export const calendarSubscriptions = pgTable(
     urlEncrypted: bytea("url_encrypted"),
     googleCalendarId: text("google_calendar_id"),
     color: text("color").notNull(),
+    // カレンダーのウィジェットに出すか（登録したまま隠せる）
+    visible: boolean("visible").notNull().default(true),
     // 最後に読めた日時と、最後に読めなかったときの理由（「10:28 更新」「取得できません」の表示）
     lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }),
     lastError: text("last_error"),

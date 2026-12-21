@@ -17,6 +17,7 @@ function makeSub(
     googleCalendarId: `${id}@example.com`,
     name,
     color,
+    visible: true,
     lastFetchedAt: null,
     lastError: null,
   };

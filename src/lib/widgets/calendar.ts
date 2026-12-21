@@ -76,6 +76,7 @@ export const calendarSubscriptionSchema = z.object({
   googleCalendarId: z.string().nullable(),
   name: z.string(),
   color: z.enum(CALENDAR_COLOR_KEYS),
+  visible: z.boolean(),
   lastFetchedAt: z.string().nullable(),
   lastError: z.string().nullable(),
 });
@@ -287,10 +288,17 @@ export const updateCalendarSubscriptionSchema = z
     color: z
       .enum(CALENDAR_COLOR_KEYS, { error: "色が正しくありません" })
       .optional(),
+    visible: z
+      .boolean({ error: "表示の切り替えが正しくありません" })
+      .optional(),
   })
-  .refine((value) => value.name !== undefined || value.color !== undefined, {
-    error: "変える値がありません",
-  });
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.color !== undefined ||
+      value.visible !== undefined,
+    { error: "変える値がありません" },
+  );
 
 const isoDate = z.iso.date("日付の形が正しくありません");
 
@@ -303,7 +311,25 @@ function dayNumber(date: string) {
 
 // 予定を取り出す期間（from から to まで。どちらも端末の日付で、to の日も含む）
 export const calendarEventsQuerySchema = z
-  .object({ from: isoDate, to: isoDate })
+  .object({
+    from: isoDate,
+    to: isoDate,
+    // 読む購読先を画面から伝える（表示・非表示の保存が終わる前に読み直しても、予定が欠けないように）。
+    // 省略したら、表示にしている購読先を読む
+    subscriptions: z
+      .string()
+      .transform((value) => value.split(","))
+      .pipe(
+        z
+          .array(z.uuid("カレンダーの ID が正しくありません"))
+          .min(1, "カレンダーを選んでください")
+          .max(
+            CALENDAR_SUBSCRIPTIONS_MAX,
+            `カレンダーは${CALENDAR_SUBSCRIPTIONS_MAX}個までです`,
+          ),
+      )
+      .optional(),
+  })
   .refine((value) => value.from <= value.to, {
     error: "期間が正しくありません",
   })

@@ -104,10 +104,49 @@ function renderPanel(options?: {
   const rendered = render(ui());
   return {
     onAdd,
+    onUpdate,
     rerenderWithPicker: (googlePicker: GoogleCalendarPickerOffer | null) =>
       rendered.rerender(ui({ googlePicker })),
   };
 }
+
+describe("CalendarSettingsPanel の表示切替", () => {
+  const sub = (visible: boolean): CalendarSubscription => ({
+    id: "sub-1",
+    source: "ical",
+    googleCalendarId: null,
+    name: "仕事",
+    color: "blue",
+    visible,
+    lastFetchedAt: null,
+    lastError: null,
+  });
+
+  test("表示中の購読は Eye が押せる状態（aria-pressed）で、押すと非表示にする", () => {
+    const { onUpdate } = renderPanel({ subscriptions: [sub(true)] });
+
+    const toggle = screen.getByRole("button", {
+      name: "「仕事」を表示する",
+    });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(onUpdate).toHaveBeenCalledWith("sub-1", { visible: false });
+  });
+
+  test("非表示の購読は EyeOff・「非表示」の表示で、押すと再表示にする", () => {
+    const { onUpdate } = renderPanel({ subscriptions: [sub(false)] });
+
+    const toggle = screen.getByRole("button", {
+      name: "「仕事」を表示する",
+    });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("非表示")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(onUpdate).toHaveBeenCalledWith("sub-1", { visible: true });
+  });
+});
 
 describe("CalendarSettingsPanel（Google カレンダー連携）", () => {
   test("未連携のときは「Google カレンダーとつなぐ」が出て、押すと linkSocial を呼ぶ", async () => {
@@ -159,6 +198,7 @@ describe("CalendarSettingsPanel（Google カレンダー連携）", () => {
           googleCalendarId: "taro@example.com",
           name: "仕事",
           color: "blue",
+          visible: true,
           lastFetchedAt: null,
           lastError: null,
         },

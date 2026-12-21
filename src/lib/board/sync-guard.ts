@@ -62,6 +62,7 @@ export function createBoardReloadGuard(): BoardReloadGuard {
 export type PendingCalendarPatch = {
   name?: string;
   color?: CalendarColor;
+  visible?: boolean;
 };
 
 // 購読一覧を再同期するときに、保存キューで送信待ちの編集・削除が古い GET で巻き戻らないようにする

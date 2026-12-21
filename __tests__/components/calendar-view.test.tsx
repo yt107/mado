@@ -49,6 +49,7 @@ const subscriptions: CalendarSubscription[] = [
     googleCalendarId: null,
     name: "仕事",
     color: "blue",
+    visible: true,
     lastFetchedAt: null,
     lastError: null,
   },

@@ -45,7 +45,11 @@ export function sampleForecast(now: Date): Forecast {
 
 const status = { lastFetchedAt: null, lastError: null };
 
-const icalSample = { source: "ical" as const, googleCalendarId: null };
+const icalSample = {
+  source: "ical" as const,
+  googleCalendarId: null,
+  visible: true,
+};
 
 export const SAMPLE_SUBSCRIPTIONS: CalendarSubscription[] = [
   { id: "work", name: "仕事", color: "blue", ...icalSample, ...status },

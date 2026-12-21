@@ -146,13 +146,14 @@ const widgets = new Hono()
     zValidator("param", widgetParamSchema),
     zValidator("query", calendarEventsQuerySchema),
     async (c) => {
-      const { from, to } = c.req.valid("query");
+      const { from, to, subscriptions } = c.req.valid("query");
       const result = await getCalendarEvents(
         c.var.user.id,
         c.var.user.email,
         c.req.valid("param").widgetId,
         from,
         to,
+        subscriptions,
       );
       return result.ok
         ? c.json(result.value, 200)

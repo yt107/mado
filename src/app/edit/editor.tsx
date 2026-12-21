@@ -670,7 +670,7 @@ export function Editor({
   function updateCalendar(
     widgetId: string,
     subscriptionId: string,
-    patch: { name?: string; color?: CalendarColor },
+    patch: { name?: string; color?: CalendarColor; visible?: boolean },
   ) {
     const seq = pendingCalendarChanges.recordPatch(subscriptionId, patch);
     boardSync.markExternalMutation();

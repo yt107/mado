@@ -93,10 +93,11 @@ async function loadEvents(
   widgetId: string,
   from: string,
   to: string,
+  subscriptionIds: string[],
 ): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
-    query: { from, to },
+    query: { from, to, subscriptions: subscriptionIds.join(",") },
   });
   if (!res.ok) {
     throw new Error("予定を読み込めませんでした");
@@ -121,15 +122,16 @@ function LiveCalendar({
   openLink: boolean;
 }) {
   const subscriptions = widget.calendarSubscriptions ?? [];
+  const visible = subscriptions.filter((s) => s.visible);
   const { from, to } = calendarRange(now, settings.weekStart);
-  // 購読先や期間（日付が変わった、週の始まりを変えた）が変わったら、すぐ読み直す
+  // 表示する購読先や期間（日付が変わった、週の始まりを変えた）が変わったら、すぐ読み直す。
+  // 読む購読先は画面から伝える（表示・非表示の保存が終わる前に読み直しても、予定が欠けないように）
+  const visibleIds = visible.map((s) => s.id).toSorted();
   const key =
-    subscriptions.length > 0
-      ? `${from}:${to}:${subscriptions.map((s) => s.id).join(",")}`
-      : null;
+    visibleIds.length > 0 ? `${from}:${to}:${visibleIds.join(",")}` : null;
   const state = useRemoteData(
     key,
-    () => loadEvents(widget.id, from, to),
+    () => loadEvents(widget.id, from, to, visibleIds),
     settings.refreshMinutes * 60_000,
   );
   // 開いたときに端末に残っていた前回の予定（読み終わるまでと、API に届かなかったときに出す）
@@ -138,7 +140,7 @@ function LiveCalendar({
   const display = calendarDisplay(
     response,
     state.data?.cache ?? storedCache,
-    subscriptions.map((s) => s.id),
+    visible.map((s) => s.id),
     state.error !== null && response === null,
   );
   // 「更新に失敗・○時点」の時点。前回の予定を見せているカレンダーがあるときと、
@@ -171,24 +173,32 @@ function LiveCalendar({
       />
     );
   }
+  if (visible.length === 0) {
+    return (
+      <CalendarView
+        settings={settings}
+        data={{ subscriptions: [], events: [] }}
+        now={now}
+        size={size}
+        empty="表示するカレンダーがありません。編集モードで出したいカレンダーを表示にしてください"
+      />
+    );
+  }
   return (
     <CalendarView
       settings={settings}
       // 名前と色は、ボードの値（編集ですぐ変わる）を使う。
-      // 予定も、ボードにある購読先のものだけを出す（消した購読先の予定が残らないように）
+      // 予定も、表示している購読先のものだけを出す（隠したり消したりした購読先の予定が残らないように）
       data={{
-        subscriptions,
-        events: eventsOfSubscriptions(display.events, subscriptions),
+        subscriptions: visible,
+        events: eventsOfSubscriptions(display.events, visible),
       }}
       now={now}
       size={size}
       state={status}
       openUrl={
         openLink
-          ? googleCalendarOpenUrl(
-              response?.googleCalendars ?? [],
-              subscriptions,
-            )
+          ? googleCalendarOpenUrl(response?.googleCalendars ?? [], visible)
           : null
       }
     />

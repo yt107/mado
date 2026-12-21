@@ -236,6 +236,7 @@ describe("カレンダーの購読先", () => {
       googleCalendarId: null,
       name: "仕事",
       color: "blue",
+      visible: true,
       lastFetchedAt: expect.any(String),
       lastError: null,
     });
@@ -442,6 +443,108 @@ describe("GET /api/widgets/:widgetId/calendar-events", () => {
     ]);
     // iCal の URL そのものは返さない
     expect(JSON.stringify(body)).not.toContain("private-secret");
+  });
+
+  test("隠したカレンダーは読まず、予定も返さない", async () => {
+    const mainUrl =
+      "https://calendar.google.com/calendar/ical/taro%40gmail.com/private-secret/basic.ics";
+    pages.set(CALENDAR_URL, {
+      text: ics("仕事", [
+        "UID:1",
+        "SUMMARY:チーム定例",
+        "DTSTART:20261106T010000Z",
+        "DTEND:20261106T020000Z",
+      ]),
+    });
+    pages.set(mainUrl, { text: ics("Taro") });
+    const add = async (url: string) =>
+      (
+        await send(
+          "POST",
+          `/api/widgets/${byType.calendar!.id}/calendar-subscriptions`,
+          { url },
+        )
+      ).json();
+    const work = await add(CALENDAR_URL);
+    const main = await add(mainUrl);
+
+    const hidden = await send(
+      "PATCH",
+      `/api/calendar-subscriptions/${work.id}`,
+      {
+        visible: false,
+      },
+    );
+    expect(hidden.status).toBe(200);
+    expect(await hidden.json()).toMatchObject({ id: work.id, visible: false });
+    const widget = await boardWidget("calendar");
+    expect(
+      widget.calendarSubscriptions.map((s: { visible: boolean }) => s.visible),
+    ).toEqual([false, true]);
+
+    // 仕事のカレンダーが読めなくなっても、隠しているので読みに行かない
+    pages.set(CALENDAR_URL, new Error("読まないはず"));
+    const res = await send("GET", eventsPath("from=2026-11-01&to=2026-12-05"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.subscriptions.map((s: { id: string }) => s.id)).toEqual([
+      main.id,
+    ]);
+    expect(body.events).toEqual([]);
+    // 隠したカレンダーは、Google カレンダーを開く対象にも出ない
+    expect(body.googleCalendars).toEqual([
+      { subscriptionId: main.id, account: "taro@gmail.com" },
+    ]);
+
+    // 表示に戻せる
+    const shown = await send(
+      "PATCH",
+      `/api/calendar-subscriptions/${work.id}`,
+      {
+        visible: true,
+      },
+    );
+    expect((await shown.json()).visible).toBe(true);
+  });
+
+  test("subscriptions を渡すと、そのカレンダーを読む（隠したままでも）", async () => {
+    pages.set(CALENDAR_URL, {
+      text: ics("仕事", [
+        "UID:1",
+        "SUMMARY:チーム定例",
+        "DTSTART:20261106T010000Z",
+        "DTEND:20261106T020000Z",
+      ]),
+    });
+    const work = await (
+      await send(
+        "POST",
+        `/api/widgets/${byType.calendar!.id}/calendar-subscriptions`,
+        { url: CALENDAR_URL },
+      )
+    ).json();
+    await send("PATCH", `/api/calendar-subscriptions/${work.id}`, {
+      visible: false,
+    });
+
+    // 画面で表示に戻した直後（保存が終わる前）でも、仕事を読む
+    const res = await send(
+      "GET",
+      eventsPath(`from=2026-11-01&to=2026-12-05&subscriptions=${work.id}`),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.events.map((event: { title: string }) => event.title)).toEqual([
+      "チーム定例",
+    ]);
+    // ほかのウィジェットのカレンダーの ID や存在しない ID は無視する
+    const missing = await send(
+      "GET",
+      eventsPath(
+        `from=2026-11-01&to=2026-12-05&subscriptions=${crypto.randomUUID()}`,
+      ),
+    );
+    expect((await missing.json()).events).toEqual([]);
   });
 
   describe("「多すぎる」と断られたとき", () => {
@@ -705,6 +808,7 @@ describe("Google カレンダー連携（OAuth）", () => {
       googleCalendarId: "taro@example.com",
       name: "仕事",
       color: "blue",
+      visible: true,
       lastFetchedAt: expect.any(String),
       lastError: null,
     });

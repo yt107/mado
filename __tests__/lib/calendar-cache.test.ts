@@ -40,6 +40,7 @@ function subscription(
     googleCalendarId: null,
     name: id,
     color: "blue",
+    visible: true,
     lastFetchedAt,
     lastError,
   };
