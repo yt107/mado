@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import app from "@/server/app";
 import { db } from "@/server/db";
-import { calendarSubscriptions, newsFeeds, users } from "@/server/db/schema";
+import {
+  boards,
+  calendarSubscriptions,
+  newsFeeds,
+  users,
+  widgets,
+} from "@/server/db/schema";
 import { SafeFetchError, safeFetch } from "@/server/net/safe-fetch";
 import {
   getGoogleCalendarAccessToken,
@@ -537,11 +543,30 @@ describe("GET /api/widgets/:widgetId/calendar-events", () => {
     expect(body.events.map((event: { title: string }) => event.title)).toEqual([
       "チーム定例",
     ]);
-    // ほかのウィジェットのカレンダーの ID や存在しない ID は無視する
+    // ほかのウィジェットのカレンダーの ID は無視する
+    // （別のボードのカレンダーに、実際に購読を入れて試す）
+    const [otherBoard] = await db
+      .insert(boards)
+      .values({ userId, name: "別のボード" })
+      .returning({ id: boards.id });
+    const [otherWidget] = await db
+      .insert(widgets)
+      .values({ boardId: otherBoard!.id, type: "calendar" })
+      .returning({ id: widgets.id });
+    const [otherSubscription] = await db
+      .insert(calendarSubscriptions)
+      .values({
+        widgetId: otherWidget!.id,
+        source: "google",
+        googleCalendarId: "other@example.com",
+        name: "別のカレンダー",
+        color: "blue",
+      })
+      .returning({ id: calendarSubscriptions.id });
     const missing = await send(
       "GET",
       eventsPath(
-        `from=2026-11-01&to=2026-12-05&subscriptions=${crypto.randomUUID()}`,
+        `from=2026-11-01&to=2026-12-05&subscriptions=${otherSubscription!.id}`,
       ),
     );
     expect((await missing.json()).events).toEqual([]);

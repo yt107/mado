@@ -95,6 +95,7 @@ async function loadEvents(
   to: string,
   subscriptionIds: string[],
   registeredIds: string[],
+  signal?: AbortSignal,
 ): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
@@ -104,6 +105,11 @@ async function loadEvents(
     throw new Error("予定を読み込めませんでした");
   }
   const response = await res.json();
+  // 破棄された読み込み（表示する購読が変わった、次の読み込みが始まった）なら、
+  // キャッシュを書きかえない。遅れて届いた古い予定で、新しい予定を上書きしないように
+  if (signal?.aborted) {
+    throw new Error("予定を読み込めませんでした");
+  }
   const cache = updateCalendarCache(
     readCalendarCache(widgetId),
     response,
@@ -137,7 +143,8 @@ function LiveCalendar({
   const registeredIds = subscriptions.map((s) => s.id);
   const state = useRemoteData(
     key,
-    () => loadEvents(widget.id, from, to, visibleIds, registeredIds),
+    (signal) =>
+      loadEvents(widget.id, from, to, visibleIds, registeredIds, signal),
     settings.refreshMinutes * 60_000,
   );
   // 端末に残っている前回の予定（読み終わるまでと、API に届かなかったときに出す）。

@@ -11,7 +11,11 @@ import type { BoardDetail } from "../src/lib/board/schema";
 // 購読は DB に直接入れ、予定の読み込み（/calendar-events）はブラウザ側で受けて、
 // 画面から送った購読の ID（subscriptions）に合わせて答える
 
-async function prepareCalendar(page: Page, email: string) {
+async function prepareCalendar(
+  page: Page,
+  email: string,
+  { visible = true }: { visible?: boolean } = {},
+) {
   // 既存の E2E とボードを共有しない
   const testAuth = betterAuth({ ...auth.options, plugins: [testUtils()] });
   const ctx = await testAuth.$context;
@@ -32,18 +36,27 @@ async function prepareCalendar(page: Page, email: string) {
   const board: BoardDetail = await created.json();
   const calendar = board.widgets.find((widget) => widget.type === "calendar");
   if (!calendar) throw new Error("テスト用のカレンダーがありません");
-  const [subscription] = await db
-    .insert(calendarSubscriptions)
-    .values({
-      widgetId: calendar.id,
-      source: "google",
-      googleCalendarId: email,
-      name: "仕事",
-      color: "purple",
-    })
-    .returning({ id: calendarSubscriptions.id });
-  if (!subscription) throw new Error("テスト用の購読を登録できませんでした");
-  return { widgetId: calendar.id, subscriptionId: subscription.id };
+  const addSubscription = async (
+    name: string,
+    color: "purple" | "green",
+    visible = true,
+  ) => {
+    const [subscription] = await db
+      .insert(calendarSubscriptions)
+      .values({
+        widgetId: calendar.id,
+        source: "google",
+        googleCalendarId: `${name}-${email}`,
+        name,
+        color,
+        visible,
+      })
+      .returning({ id: calendarSubscriptions.id });
+    if (!subscription) throw new Error("テスト用の購読を登録できませんでした");
+    return subscription.id;
+  };
+  const subscriptionId = await addSubscription("仕事", "purple", visible);
+  return { widgetId: calendar.id, subscriptionId, addSubscription };
 }
 
 function mockCalendarEvents(subscriptionId: string, account: string) {
@@ -190,4 +203,153 @@ test("カレンダーの表示・非表示を切り替える", async ({ page }) 
   await expect(
     page.getByRole("link", { name: /Google カレンダーを開く/ }),
   ).toBeVisible();
+});
+
+test("表示に戻す保存が終わる前に、予定が戻る（読む購読を画面から伝える）", async ({
+  page,
+}) => {
+  await page.route(/open-meteo\.com/, (route) => route.abort());
+  const email = "cal-reshow@example.com";
+  // はじめから非表示の購読を用意する
+  const { subscriptionId } = await prepareCalendar(page, email, {
+    visible: false,
+  });
+
+  const full = mockCalendarEvents(subscriptionId, email);
+  await page.route("**/api/widgets/*/calendar-events?*", (route) => {
+    const ids = new URL(route.request().url()).searchParams.get(
+      "subscriptions",
+    );
+    route.fulfill({
+      json: ids?.includes(subscriptionId)
+        ? full
+        : { subscriptions: [], events: [], googleCalendars: [] },
+    });
+  });
+  // 表示に戻す保存を止めておく
+  let releasePatch!: () => void;
+  const patchGate = new Promise<void>((resolve) => {
+    releasePatch = resolve;
+  });
+  await page.route("**/api/calendar-subscriptions/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    await patchGate;
+    return route.continue();
+  });
+
+  await page.goto("/edit");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "設定" })
+    .click();
+  const toggle = page.getByRole("button", { name: "「仕事」を表示する" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("テストの予定")).toHaveCount(0);
+
+  await toggle.click();
+  // 保存はまだ終わっていないが、画面は表示対象として購読の ID を送るので、予定が戻る
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("テストの予定").first()).toBeVisible();
+
+  releasePatch();
+  await expect(page.getByText("テストの予定").first()).toBeVisible();
+});
+
+test("遅れて届いた古い予定で、画面とキャッシュが上書きされない", async ({
+  page,
+}) => {
+  await page.route(/open-meteo\.com/, (route) => route.abort());
+  const email = "cal-stale@example.com";
+  const { widgetId, subscriptionId, addSubscription } = await prepareCalendar(
+    page,
+    email,
+  );
+  const privateId = await addSubscription("私用", "green");
+
+  // 予定の読み込み: 最初の1回（2件分）は応答を止めておき、あとから「古い予定」を返す。
+  // 2回目以降はすぐ「新しい予定」を返す
+  const eventOf = (subscription: string, title: string) => {
+    const now = new Date();
+    return {
+      id: `${title}-${subscription}`,
+      subscriptionId: subscription,
+      title,
+      start: now.toISOString(),
+      end: new Date(now.getTime() + 3600_000).toISOString(),
+      allDay: false,
+    };
+  };
+  const answer = (ids: string[], title: string, fetchedAt: string) => ({
+    subscriptions: ids.map((id) => ({
+      id,
+      source: "google",
+      googleCalendarId: email,
+      name: id === subscriptionId ? "仕事" : "私用",
+      color: id === subscriptionId ? "purple" : "green",
+      visible: true,
+      lastFetchedAt: fetchedAt,
+      lastError: null,
+    })),
+    events: ids.map((id) => eventOf(id, title)),
+    googleCalendars: [],
+  });
+  const staleAt = new Date(Date.now() - 60_000).toISOString();
+  const freshAt = new Date().toISOString();
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let count = 0;
+  await page.route("**/api/widgets/*/calendar-events?*", async (route) => {
+    count += 1;
+    const current = count;
+    const ids =
+      new URL(route.request().url()).searchParams
+        .get("subscriptions")
+        ?.split(",") ?? [];
+    if (current === 1) await firstGate;
+    route.fulfill({
+      json:
+        current === 1
+          ? answer(ids, "古い予定", staleAt)
+          : answer(ids, "新しい予定", freshAt),
+    });
+  });
+
+  // 開くと、2件分の読み込みが始まる（応答は止めてある）
+  await page.goto("/edit");
+  await page.getByRole("button", { name: /^カレンダー、/ }).click();
+  await page
+    .getByRole("group", { name: "カレンダーの操作" })
+    .getByRole("button", { name: "設定" })
+    .click();
+
+  // 読み込みの途中で、仕事を隠す。私用だけの読み込みが新しく始まり、先に終わる
+  await page.getByRole("button", { name: "「仕事」を表示する" }).click();
+  await expect(page.getByText("新しい予定").first()).toBeVisible();
+
+  // 止めていた最初の応答（2件分の古い予定）が、いま届く
+  const staleResponse = page.waitForResponse((res) => {
+    const ids = new URL(res.url()).searchParams.get("subscriptions");
+    return (
+      res.url().includes("calendar-events") &&
+      (ids ?? "").includes(subscriptionId) &&
+      (ids ?? "").includes(privateId)
+    );
+  });
+  releaseFirst();
+  await staleResponse;
+
+  // 画面も、端末に残す予定も、新しい内容のまま（古い予定で上書きされない）
+  await page.waitForTimeout(300);
+  await expect(page.getByText("古い予定")).toHaveCount(0);
+  await expect(page.getByText("新しい予定").first()).toBeVisible();
+  const cache = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    `mado:calendar-events:${widgetId}`,
+  );
+  expect(cache).not.toBeNull();
+  expect(cache).toContain("新しい予定");
+  expect(cache).not.toContain("古い予定");
 });
