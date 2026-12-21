@@ -110,6 +110,7 @@ describe("サーバーの答えで、端末に残す予定を新しくする", (
         ],
         [event("work", "新しい定例")],
       ),
+      ["work", "gym"],
     );
     expect(next).toEqual({
       work: { fetchedAt: nowIso, events: [event("work", "新しい定例")] },
@@ -117,10 +118,31 @@ describe("サーバーの答えで、端末に残す予定を新しくする", (
     });
   });
 
+  test("隠しているカレンダーは答えに入らないが、登録が残っていれば前回の予定を残す", () => {
+    // 仕事・家庭を表示していて、仕事を隠したあと（家庭だけの答えが返ってくる）
+    const cache: CalendarCache = {
+      work: { fetchedAt: earlier, events: [event("work", "定例")] },
+      family: { fetchedAt: earlier, events: [event("family", "買い物")] },
+    };
+    const next = updateCalendarCache(
+      cache,
+      response(
+        [subscription("family", nowIso, null)],
+        [event("family", "新しい買い物")],
+      ),
+      ["work", "family"],
+    );
+    expect(next).toEqual({
+      work: cache.work,
+      family: { fetchedAt: nowIso, events: [event("family", "新しい買い物")] },
+    });
+  });
+
   test("読めたが予定がないカレンダーは、空の予定として残す", () => {
     const next = updateCalendarCache(
       { work: { fetchedAt: earlier, events: [event("work", "定例")] } },
       response([subscription("work", nowIso, null)], []),
+      ["work"],
     );
     expect(next).toEqual({ work: { fetchedAt: nowIso, events: [] } });
   });

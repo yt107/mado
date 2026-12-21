@@ -269,4 +269,21 @@ describe("CalendarView の並べ方", () => {
     expect(screen.getByText("カレンダーが未登録です")).toBeTruthy();
     expect(headings()).toEqual([]);
   });
+
+  test("月表示だけのレイアウトでも、未登録・全部隠したときの案内を出す", () => {
+    view(
+      { w: 2, h: 2 },
+      {
+        empty: "表示するカレンダーがありません",
+        settings: {
+          showMonth: true,
+          showToday: false,
+          showTomorrow: false,
+          showUpcoming: false,
+        },
+      },
+    );
+    expect(month()).not.toBeNull();
+    expect(screen.getByText("表示するカレンダーがありません")).toBeTruthy();
+  });
 });

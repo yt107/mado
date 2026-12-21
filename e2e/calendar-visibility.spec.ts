@@ -109,17 +109,29 @@ test("カレンダーの表示・非表示を切り替える", async ({ page }) 
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("テストの予定").first()).toBeVisible();
 
-  // 非表示に切り替える。押した途端に予定が消え（楽観更新）、保存が走る
+  // 非表示に切り替える。保存の応答を止めておき、保存が終わる前に
+  // 予定が消えること（楽観更新）を確かめる
+  let releasePatch!: () => void;
+  const patchGate = new Promise<void>((resolve) => {
+    releasePatch = resolve;
+  });
+  await page.route("**/api/calendar-subscriptions/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    await patchGate;
+    return route.continue();
+  });
   const hidden = page.waitForResponse(
     (res) =>
       res.request().method() === "PATCH" &&
       /\/api\/calendar-subscriptions\//.test(new URL(res.url()).pathname),
   );
   await toggle.click();
-  expect((await hidden).ok()).toBe(true);
+  // 保存はまだ終わっていないが、予定は消えている
   await expect(page.getByText("テストの予定")).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByText("非表示")).toBeVisible();
+  releasePatch();
+  expect((await hidden).ok()).toBe(true);
 
   // 非表示の保存が済んだので、ここからの読み込みを見る
   expect(
@@ -148,10 +160,8 @@ test("カレンダーの表示・非表示を切り替える", async ({ page }) 
     page.getByRole("link", { name: /Google カレンダーを開く/ }),
   ).toHaveCount(0);
 
-  // 隠しているあいだは、その購読の予定を読みに行っていない
-  expect(
-    requestedIds.every((ids) => ids === null || !ids.includes(subscriptionId)),
-  ).toBe(true);
+  // 全部隠しているあいだは、予定の読み込みがいっさい走らない
+  expect(requestedIds).toEqual([]);
 
   // 編集に戻って、表示に戻す。保存が済むと予定が戻る
   await page.mouse.move(640, 360);

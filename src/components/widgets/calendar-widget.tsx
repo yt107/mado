@@ -94,6 +94,7 @@ async function loadEvents(
   from: string,
   to: string,
   subscriptionIds: string[],
+  registeredIds: string[],
 ): Promise<{ response: CalendarEventsResponse; cache: CalendarCache }> {
   const res = await api.widgets[":widgetId"]["calendar-events"].$get({
     param: { widgetId },
@@ -103,7 +104,11 @@ async function loadEvents(
     throw new Error("予定を読み込めませんでした");
   }
   const response = await res.json();
-  const cache = updateCalendarCache(readCalendarCache(widgetId), response);
+  const cache = updateCalendarCache(
+    readCalendarCache(widgetId),
+    response,
+    registeredIds,
+  );
   saveCalendarCache(widgetId, cache);
   return { response, cache };
 }
@@ -129,17 +134,27 @@ function LiveCalendar({
   const visibleIds = visible.map((s) => s.id).toSorted();
   const key =
     visibleIds.length > 0 ? `${from}:${to}:${visibleIds.join(",")}` : null;
+  const registeredIds = subscriptions.map((s) => s.id);
   const state = useRemoteData(
     key,
-    () => loadEvents(widget.id, from, to, visibleIds),
+    () => loadEvents(widget.id, from, to, visibleIds, registeredIds),
     settings.refreshMinutes * 60_000,
   );
-  // 開いたときに端末に残っていた前回の予定（読み終わるまでと、API に届かなかったときに出す）
-  const [storedCache] = useState(() => readCalendarCache(widget.id));
+  // 端末に残っている前回の予定（読み終わるまでと、API に届かなかったときに出す）。
+  // 読み直しているあいだも、いちばん新しい取得結果を使う（開いた時点のものに戻さない）。
+  // 前の描画との比較で、読み終わったときだけ取り込む（React が認める、描画中の状態の調整）
+  const [latestCache, setLatestCache] = useState(() =>
+    readCalendarCache(widget.id),
+  );
+  const [readData, setReadData] = useState(state.data);
+  if (state.data !== readData) {
+    setReadData(state.data);
+    if (state.data) setLatestCache(state.data.cache);
+  }
   const response = state.data?.response ?? null;
   const display = calendarDisplay(
     response,
-    state.data?.cache ?? storedCache,
+    state.data?.cache ?? latestCache,
     visible.map((s) => s.id),
     state.error !== null && response === null,
   );
@@ -282,9 +297,11 @@ export function CalendarView({
       ? [...days, upcoming]
       : days;
   const hasLists = parts.today || parts.tomorrow || parts.upcoming;
+  // 未登録・全部隠したときの案内も、予定の一覧と同じ場所に出す（月表示の横や下に残るように）
+  const hasContent = hasLists || empty !== undefined;
   // 幅が2マス以上の縦長では、月表示を上に、幅いっぱいに広げる。高さは、下の予定の分を残して決める
   const stackedHeight =
-    parts.month && !side && hasLists && size.w >= 2 && box
+    parts.month && !side && hasContent && size.w >= 2 && box
       ? stackedMonthHeight(
           box.width,
           box.height,
@@ -292,7 +309,7 @@ export function CalendarView({
             .length / 7,
         )
       : null;
-  const message = empty ?? (state?.loading ? "読み込み中…" : null);
+  const message = state?.loading ? "読み込み中…" : null;
   // 1行の高さでは、名前の行をやめて、最初の見出しにアイコンを付ける
   const iconInList = !parts.month && short && sections.length > 0 && !message;
   const title = !parts.month && !iconInList;
@@ -335,13 +352,13 @@ export function CalendarView({
             colors={colors}
             // 横に並べるときと、月表示だけのときは、高さいっぱいに広げる。
             // 縦長で上に置くときは、決めた高さいっぱいに広げる
-            fill={side || !hasLists || stackedHeight !== null}
+            fill={side || !hasContent || stackedHeight !== null}
             roomy={!short}
             height={stackedHeight}
             className={
               stackedHeight !== null
                 ? "shrink-0"
-                : !side || !hasLists
+                : !side || !hasContent
                   ? undefined
                   : short
                     ? "w-[min(48%,115cqh)] shrink-0"
@@ -351,10 +368,16 @@ export function CalendarView({
             }
           />
         )}
-        {parts.month && !side && hasLists && (
+        {parts.month && !side && hasContent && (
           <hr className="my-[1em] border-line" />
         )}
-        {hasLists &&
+        {empty ? (
+          // 未登録・全部隠したときの案内。予定の一覧がないレイアウト（月表示だけ）でも出す
+          <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">
+            {empty}
+          </p>
+        ) : (
+          hasLists &&
           (message ? (
             <p className="min-w-0 flex-1 text-[0.9em] leading-relaxed text-ink-3">
               {message}
@@ -366,7 +389,8 @@ export function CalendarView({
               short={short}
               icon={iconInList}
             />
-          ))}
+          ))
+        )}
       </div>
       {openUrl && (
         // ウィジェットのどこを押しても開くよう、余白（28px × 拡大率）の分も広げて、カード全体を覆う

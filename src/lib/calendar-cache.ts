@@ -71,23 +71,28 @@ export function clearCalendarCaches() {
 
 // サーバーの答えで、端末に残す予定を新しくする。
 // 読めたカレンダーは、その予定に入れ替える。読めなかったカレンダーは、前回の予定をそのまま残す。
-// 登録をやめたカレンダー（答えに入っていないもの）の分は消す
+// subscriptionIds は、いま登録しているカレンダー。隠しているカレンダーは答えに入らないが、
+// 登録は残っているので前回の予定を残す。登録をやめたカレンダーの分は消す
 export function updateCalendarCache(
   cache: CalendarCache,
   response: CalendarEventsResponse,
+  subscriptionIds: string[],
 ): CalendarCache {
   const next: CalendarCache = {};
-  for (const subscription of response.subscriptions) {
-    const previous = cache[subscription.id];
-    if (subscription.lastError === null && subscription.lastFetchedAt) {
-      next[subscription.id] = {
+  for (const id of subscriptionIds) {
+    const subscription = response.subscriptions.find((s) => s.id === id);
+    const previous = cache[id];
+    if (
+      subscription &&
+      subscription.lastError === null &&
+      subscription.lastFetchedAt
+    ) {
+      next[id] = {
         fetchedAt: subscription.lastFetchedAt,
-        events: response.events.filter(
-          (event) => event.subscriptionId === subscription.id,
-        ),
+        events: response.events.filter((event) => event.subscriptionId === id),
       };
     } else if (previous) {
-      next[subscription.id] = previous;
+      next[id] = previous;
     }
   }
   return next;
